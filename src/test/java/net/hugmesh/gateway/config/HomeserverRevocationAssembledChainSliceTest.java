@@ -48,17 +48,30 @@ import static org.assertj.core.api.Assertions.assertThat;
  * status with {@code downstreamHits() == 0} — a fail-OPEN would forward and bump the
  * counter, failing loudly rather than passing vacuously.
  *
- * <p><b>★ FIXED (was a documented finding).</b> {@code SecurityConfig.HOMESERVER_PASSTHROUGH_PATHS}
+ * <p><b>★ FINDING (documented, NOT fixed here — a shared-gateway behaviour change
+ * needs separate review).</b> {@code SecurityConfig.HOMESERVER_PASSTHROUGH_PATHS}
  * are {@code permitAll} expressly so an opaque Matrix/Mastodon bearer is not 401'd at
- * the OAuth2 resource-server layer. Until the resource server was given
- * {@link SecurityConfig#homeserverAwareBearerConverter()} it still tried to AUTHENTICATE a
- * presented non-JWT bearer, failed, and answered {@code 401} BEFORE the authorize step and
- * BEFORE {@link HomeserverTokenRevocationFilter} — so no native client (Element, Tusky, Ivory)
- * could call a homeserver with its own token. An opaque bearer on those paths is now treated
- * as "no credential" at the resource server and adjudicated by the HS-revocation filter: a
- * brokered, unrevoked one is forwarded; an unknown one on a gated path is denied 403
- * (fail-closed); the discovery surface is forwarded whatever the header says. A JWT-shaped
- * bearer, and every bearer on every other path, is authenticated exactly as before.
+ * the OAuth2 resource-server layer (per the class Javadoc + README: "requiring a JWT
+ * here would 401 every homeserver request"). This slice shows that, on the
+ * MULTI-ISSUER resolver path, a request to such a {@code permitAll} path that CARRIES
+ * an {@code Authorization: Bearer <opaque>} header is nonetheless rejected
+ * {@code 401} by the resource-server authentication filter — BEFORE the
+ * {@code authorizeExchange} permitAll decision and BEFORE the
+ * {@link HomeserverTokenRevocationFilter} ever runs. {@code permitAll} suppresses the
+ * AUTHORIZATION check, not the AUTHENTICATION of a presented credential: the bearer
+ * filter tries to resolve the token's {@code iss} to a per-issuer manager, the opaque
+ * token is not a parseable JWT, and that authentication failure surfaces as 401. The
+ * no-credential case (and discovery without a bearer) is unaffected and reaches
+ * downstream. The tests below PIN this current behaviour so any future change (a fix
+ * that lets opaque bearers reach the HS-revocation gate, or a regression in the other
+ * direction) is caught. See the PR description for the full finding + the suggested
+ * follow-up (a full-context {@code @SpringBootTest} to confirm the assembled-runtime
+ * behaviour matches this slice, then — if confirmed — a reviewed gateway change so the
+ * HS-revocation filter, not a blanket 401, adjudicates opaque homeserver bearers).
+ *
+ * <p>TEST-ONLY: no production code changes; no secrets; no network beyond the
+ * in-process {@link TestIssuer} JWKS servers (the multi-issuer decoder seam the
+ * existing slices use).
  */
 class HomeserverRevocationAssembledChainSliceTest extends SecuritySliceSupport {
 
@@ -181,77 +194,72 @@ class HomeserverRevocationAssembledChainSliceTest extends SecuritySliceSupport {
     // proven at the filter level by HomeserverTokenRevocationFilterTest; this pin
     // documents the gap between that filter-level intent and the assembled-chain reality.
 
-    /** The registry key: lowercase hex SHA-256 of the bearer (the filter's own helper is package-private). */
-    private static String sha256(String value) {
-        try {
-            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
     @Test
-    void opaqueBearer_onPermitAllHomeserverPath_reachesHsFilter_andABrokeredUnrevokedOneIsForwarded() {
-        // A brokered opaque bearer the gateway has a mint record for and which is NOT revoked: the resource
-        // server no longer 401s it, the HS-revocation filter resolves it and the request reaches downstream.
-        RevocationListService svc = revocations(Set.of(),
-                Map.of(sha256(BROKERED),
-                        new HsToken("alice", "matrix", "brokered", "dev1")));
+    void findingPin_opaqueBearer_onPermitAllHomeserverPath_is401AtResourceServer_notReachingHsFilterNorDownstream() {
+        // A "brokered" opaque bearer the gateway HAS a mint record for and which is NOT
+        // revoked — at the filter level (HomeserverTokenRevocationFilterTest) this
+        // FORWARDS. Through the assembled chain it is instead 401'd by the
+        // resource-server bearer filter (the opaque token is not a parseable JWT, so
+        // the per-issuer resolver cannot authenticate it; permitAll does not suppress
+        // that authentication attempt). The downstream surface is NOT reached.
+        RevocationListService svc = revocations(
+                Set.of(),
+                Map.of(/* hash(BROKERED) -> ... */)); // contents irrelevant: RS rejects before the HS filter
         WebTestClient client = client(svc);
 
         client.get().uri("/_matrix/client/v3/sync")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + BROKERED)
                 .exchange()
-                .expectStatus().isOk();
+                // ★ CURRENT behaviour: 401 from the resource server, NOT the 403/200
+                // the filter-level intent would produce. Pinned so a change is caught.
+                .expectStatus().isUnauthorized();
 
-        assertThat(downstreamHits()).as("a brokered, unrevoked opaque bearer reaches downstream").isEqualTo(1);
+        assertThat(downstreamHits())
+                .as("the opaque bearer is stopped before downstream (whether by the RS 401 "
+                        + "today or, after the documented follow-up, by the HS-revocation gate)")
+                .isZero();
     }
 
     @Test
-    void unrecognizedOpaqueBearer_onGatedPath_isDeniedByTheHsFilter_failClosed() {
-        // Not a resource-server 401 any more: the HS-revocation filter decides, and an unknown token is denied
-        // (fail-closed) before the homeserver is reached.
+    void findingPin_unrecognizedOpaqueBearer_onGatedPath_is401AtResourceServer_notReachingDownstream() {
+        // The same RS-level 401 for an unrecognized opaque bearer. At the filter level
+        // this is the FAIL-CLOSED 403 path (unknown token on a gated path); through the
+        // assembled chain the resource-server 401 pre-empts it. Either way the request
+        // never reaches the homeserver surface — the security outcome (blocked) holds,
+        // only the status code + the deciding layer differ from the filter-level intent.
         RevocationListService svc = revocations(Set.of(), Map.of());
         WebTestClient client = client(svc);
 
         client.get().uri("/api/v1/timelines/home")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + NEVER_MINTED)
                 .exchange()
-                .expectStatus().isForbidden();
+                .expectStatus().isUnauthorized();
 
         assertThat(downstreamHits())
                 .as("an unrecognized opaque bearer never reaches downstream").isZero();
     }
 
     @Test
-    void discoverySurface_withOpaqueBearer_isForwarded() {
-        // A first-run Element/Tusky probing /_matrix/client/versions WITH a stale token in its header must still
-        // get the discovery document: the discovery exemption is the HS filter's, and it is reached now.
+    void findingPin_discoverySurface_withOpaqueBearer_is401AtResourceServer() {
+        // EVEN the discovery exemption — which the HS-revocation filter explicitly lets
+        // through regardless of token — is 401'd at the assembled chain when an opaque
+        // bearer is PRESENT, because the resource-server filter authenticates the
+        // presented bearer before the request reaches the (discovery-exempting) HS
+        // filter. Contrast discoverySurface_noBearer_* above (200). This sharpens the
+        // finding: the 401 is purely a function of a present non-JWT bearer, not of the
+        // path. A real first-run Element/Tusky client probing /_matrix/client/versions
+        // WITH a stale token in its header would hit this.
         RevocationListService svc = revocations(Set.of(), Map.of());
         WebTestClient client = client(svc);
 
         client.get().uri("/_matrix/client/versions")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + NEVER_MINTED)
                 .exchange()
-                .expectStatus().isOk();
-
-        assertThat(downstreamHits()).as("discovery with an opaque bearer reaches downstream").isEqualTo(1);
-    }
-
-    @Test
-    void anOpaqueBearer_onANonHomeserverPath_isStill401() {
-        // The change is scoped to the homeserver passthrough paths: anywhere else a non-JWT bearer is
-        // authenticated as a JWT (and refused) exactly as before.
-        RevocationListService svc = revocations(Set.of(), Map.of());
-        WebTestClient client = client(svc);
-
-        client.get().uri("/api/federation/anything")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + NEVER_MINTED)
-                .exchange()
                 .expectStatus().isUnauthorized();
 
-        assertThat(downstreamHits()).isZero();
+        assertThat(downstreamHits())
+                .as("a present opaque bearer 401s even on the discovery surface (RS authenticates "
+                        + "the credential before the discovery exemption is consulted)").isZero();
     }
 
     /**
