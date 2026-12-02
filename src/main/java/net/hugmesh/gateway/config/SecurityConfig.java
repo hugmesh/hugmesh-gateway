@@ -32,6 +32,11 @@ import org.springframework.util.AntPathMatcher;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import org.springframework.web.util.pattern.PathPatternParser;
+import org.springframework.web.util.pattern.PathPattern;
+import org.springframework.security.oauth2.server.resource.web.server.authentication.ServerBearerTokenAuthenticationConverter;
+import org.springframework.security.web.server.authentication.ServerAuthenticationConverter;
+import org.springframework.http.HttpHeaders;
 import net.hugmesh.gateway.security.BrowserNavigation;
 import net.hugmesh.gateway.security.DomainRegistry;
 
@@ -728,6 +733,9 @@ public class SecurityConfig {
                         // (NOT disabled).
                 )
                 .oauth2ResourceServer(o -> {
+                    // An opaque Matrix / Mastodon token on a homeserver path is NOT authenticated here: it is
+                    // adjudicated by HomeserverTokenRevocationFilter. See homeserverAwareBearerConverter().
+                    o.bearerTokenConverter(homeserverAwareBearerConverter());
                     // Multi-issuer is OPT-IN: swap to the per-issuer
                     // authentication-manager resolver ONLY when BOTH a resolver was
                     // contributed by TenancyResourceServerConfig AND the registry is
@@ -761,6 +769,50 @@ public class SecurityConfig {
                 // zero protection the BFF doesn't already provide.
                 .csrf(csrf -> csrf.disable())
                 .build();
+    }
+
+    /**
+     * The bearer converter the resource server uses: Spring's own, except that a bearer which is NOT a JWT is left
+     * unauthenticated on the homeserver passthrough paths ({@link #HOMESERVER_PASSTHROUGH_PATHS}).
+     *
+     * <p><b>Why.</b> A native Matrix or Mastodon client sends its homeserver's opaque access token
+     * ({@code syt_...}, a Doorkeeper token) in {@code Authorization}. Those paths are {@code permitAll} so that token
+     * is never required to be a JWT, but {@code permitAll} only suppresses AUTHORIZATION: the resource server still
+     * tried to AUTHENTICATE the presented bearer as a JWT, failed, and answered {@code 401} before the request could
+     * reach {@link net.hugmesh.gateway.filter.HomeserverTokenRevocationFilter}. So no native client could call the
+     * API with its own token (a documented, pinned finding in {@code HomeserverRevocationAssembledChainSliceTest}).
+     * Treating the opaque bearer as "no credential" here hands it to that filter, which resolves it and denies a
+     * revoked, banned or unknown one.
+     *
+     * <p>A JWT-shaped bearer (our own UIs proxied with the user's session) is authenticated exactly as before, and so
+     * is every bearer on every other path.
+     */
+    static ServerAuthenticationConverter homeserverAwareBearerConverter() {
+        ServerBearerTokenAuthenticationConverter delegate = new ServerBearerTokenAuthenticationConverter();
+        List<PathPattern> patterns = new ArrayList<>();
+        for (String p : HOMESERVER_PASSTHROUGH_PATHS) {
+            patterns.add(PathPatternParser.defaultInstance.parse(p));
+        }
+        return exchange -> {
+            if (!isJwtShapedBearer(exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION))) {
+                var path = exchange.getRequest().getPath().pathWithinApplication();
+                for (PathPattern pattern : patterns) {
+                    if (pattern.matches(path)) {
+                        return Mono.empty();
+                    }
+                }
+            }
+            return delegate.convert(exchange);
+        };
+    }
+
+    /** {@code Bearer a.b.c}: three non-empty dot-separated segments. Anything else is opaque. */
+    static boolean isJwtShapedBearer(String authorization) {
+        if (authorization == null || !authorization.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return true; // not a bearer at all: leave it to the standard converter
+        }
+        String[] parts = authorization.substring(7).trim().split("\\.", -1);
+        return parts.length == 3 && !parts[0].isEmpty() && !parts[1].isEmpty() && !parts[2].isEmpty();
     }
 
     /**
