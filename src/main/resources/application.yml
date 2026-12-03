@@ -195,6 +195,16 @@ app:
 # them to ROLE_GAME-MASTER; this base config also caps the EXPOSURE
 # to the essentials so a misconfigured route can't accidentally make
 # heapdump / threaddump public.
+# The gateway is a prod door: it must not hand every signed-in member a map of its own internal API.
+# springdoc arrives transitively (hugmesh-commons) and, left at its defaults, serves /v3/api-docs and
+# /swagger-ui to any authenticated caller, including a plain ROLE_USER (hugmesh-gateway#80). The
+# public API documentation is the separate docs site (/api-docs/**, ROLE_ADMIN in the route seed).
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
 management:
   endpoints:
     web:
