@@ -150,29 +150,6 @@ class RevocationGatewayFilterTest {
                 .as("the deny response advertises the revocation").contains("X-Revoked");
     }
 
-    private static Jwt jwtIssuedAt(String subject, Instant iat) {
-        return Jwt.withTokenValue("test").header("alg", "none").issuedAt(iat)
-                .expiresAt(iat.plusSeconds(600)).subject(subject).issuer("http://casdoor:8000")
-                .claim("roles", List.of(Map.of("name", "user"))).claim("name", subject).build();
-    }
-
-    // hugmesh-gateway#70: a cut-off rejects only tokens issued BEFORE it.
-    @Test
-    void iat_aTokenIssuedAfterTheRevoke_passes_aTokenIssuedBefore_isRejected() {
-        Instant revokedAt = Instant.now().minusSeconds(120);
-        RevocationListService svc = serviceWith(Set.of("subject:rev-2"));
-        svc.primeRevokedAtForTest(Map.of("subject:rev-2", revokedAt));
-        RevocationGatewayFilter filter = filterFor(svc);
-
-        Outcome relogin = run(filter, MockServerHttpRequest.get("/api/anything"),
-                authFor(jwtIssuedAt("rev-2", revokedAt.plusSeconds(30))));
-        Outcome stale = run(filter, MockServerHttpRequest.get("/api/anything"),
-                authFor(jwtIssuedAt("rev-2", revokedAt.minusSeconds(30))));
-
-        assertThat(relogin.forwarded()).as("signed in again after the revoke").isTrue();
-        assertThat(stale.forwarded()).as("a token from before the revoke").isFalse();
-    }
-
     @Test
     void userSituational_nonRevokedSubject_passesThrough() {
         // A JWT whose subject is NOT on the revoked list flows to the downstream

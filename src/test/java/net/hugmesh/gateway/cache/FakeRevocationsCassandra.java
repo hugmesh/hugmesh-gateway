@@ -68,7 +68,6 @@ final class FakeRevocationsCassandra {
     FakeRevocationsCassandra() {
         ReactiveCqlOperations cql = mock(ReactiveCqlOperations.class);
         when(cql.queryForRows(anyString(), any(Object[].class))).thenAnswer(this::query);
-        when(cql.queryForRows(anyString())).thenAnswer(inv -> queryStmt(inv.getArgument(0), new Object[0]));
         when(cql.execute(anyString(), any(Object[].class))).thenAnswer(this::execute);
         template = mock(ReactiveCassandraTemplate.class);
         when(template.getReactiveCqlOperations()).thenReturn(cql);
@@ -94,10 +93,8 @@ final class FakeRevocationsCassandra {
     // ── statement dispatch ──────────────────────────────────────────────────────
 
     private Flux<Row> query(InvocationOnMock inv) {
-        return queryStmt(inv.getArgument(0), args(inv));
-    }
-
-    private Flux<Row> queryStmt(String stmt, Object[] a) {
+        String stmt = inv.getArgument(0);
+        Object[] a = args(inv);
         statements.add(stmt);
         Matcher ins = INSERT.matcher(stmt);
         if (ins.matches()) {
@@ -130,7 +127,7 @@ final class FakeRevocationsCassandra {
             cols.put("ttl_left", existing.ttl());
             return Flux.just(resultRow(cols));
         }
-        if (stmt.equals("SELECT revocation_key, reason, domain, revoked_at FROM revocations")) {
+        if (stmt.equals("SELECT revocation_key, reason, domain FROM revocations")) {
             List<Row> out = new ArrayList<>();
             synchronized (rows) {
                 rows.forEach((k, r) -> {
@@ -138,7 +135,6 @@ final class FakeRevocationsCassandra {
                     cols.put("revocation_key", k);
                     cols.put("reason", r.reason());
                     cols.put("domain", r.domain());
-                    cols.put("revoked_at", r.revokedAt());
                     out.add(resultRow(cols));
                 });
             }
