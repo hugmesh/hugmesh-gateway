@@ -148,6 +148,13 @@ public class RevocationListService {
     private final ConcurrentMap<String, String> keyDomains = new ConcurrentHashMap<>();
 
     /**
+     * Per-key {@code revoked_at} (hugmesh-gateway#70): when the revocation was written, so a
+     * {@code subject:} cut-off rejects only tokens issued BEFORE it. A key with no known time
+     * (a row an older gateway wrote) has no entry and rejects every token, as before.
+     */
+    private final ConcurrentMap<String, Instant> revokedAts = new ConcurrentHashMap<>();
+
+    /**
      * Resolved identity of a homeserver bearer token, mirrored from the
      * {@code hs_tokens} table. The {@code HomeserverTokenRevocationFilter} hashes
      * the incoming bearer, looks the hash up here, and derives the revocation keys
@@ -189,6 +196,26 @@ public class RevocationListService {
      *  refresh. Constant-time after the cache is primed. */
     public boolean isRevoked(String key) {
         return key != null && revokedKeys.contains(key);
+    }
+
+    /**
+     * Like {@link #isRevoked} for a {@code subject:} cut-off, but a token ISSUED AFTER the revoke
+     * passes (hugmesh-gateway#70): without this every revoke is a lock-out for the key's whole TTL
+     * (168 h), including a token the person gets by signing in again.
+     *
+     * <p>Fail closed: no {@code iat}, or a key with no recorded {@code revoked_at}, is revoked. JWT
+     * {@code iat} has whole-second precision while {@code revoked_at} has milliseconds, so a token is
+     * accepted only when its {@code iat} is STRICTLY later than the second the revoke fell in; a
+     * sign-in within that same second is refused until the next one. Clock skew is NOT forgiven
+     * (forgiving it would let a token issued just before the revoke through): if Casdoor's clock runs
+     * behind the gateway's, a fresh token carries an earlier {@code iat} and is refused until it is
+     * older than the skew, i.e. the person signs in again after the skew has passed.
+     */
+    public boolean isRevokedFor(String key, @Nullable Instant issuedAt) {
+        if (!isRevoked(key)) return false;
+        Instant at = revokedAts.get(key);
+        if (at == null || issuedAt == null) return true;
+        return !issuedAt.isAfter(at.truncatedTo(ChronoUnit.SECONDS));
     }
 
     public String reasonFor(String key) {
@@ -239,6 +266,17 @@ public class RevocationListService {
         refreshNow().subscribe();
     }
 
+    /** Test seam — prime the per-key {@code revoked_at} without a live datastore. */
+    public void primeRevokedAtForTest(Map<String, Instant> at) {
+        revokedAts.clear();
+        revokedAts.putAll(at);
+    }
+
+    /** Test seam: one poll, completing when the snapshot has been swapped in. */
+    Mono<Void> refreshForTest() {
+        return refreshRevocations();
+    }
+
     private Mono<Void> refreshNow() {
         return refreshRevocations()
                 .then(refreshHsTokens())
@@ -258,7 +296,8 @@ public class RevocationListService {
         var next = new HashSet<String>();
         var nextReasons = new ConcurrentHashMap<String, String>();
         var nextDomains = new ConcurrentHashMap<String, String>();
-        return cql.queryForRows("SELECT revocation_key, reason, domain FROM revocations")
+        var nextAts = new ConcurrentHashMap<String, Instant>();
+        return cql.queryForRows("SELECT revocation_key, reason, domain, revoked_at FROM revocations")
                 .doOnNext(row -> {
                     String k = row.getString("revocation_key");
                     if (k != null) {
@@ -267,6 +306,8 @@ public class RevocationListService {
                         if (r != null) nextReasons.put(k, r);
                         String d = row.getString("domain");
                         if (d != null && !d.isBlank()) nextDomains.put(k, d);
+                        Instant at = row.getInstant("revoked_at");
+                        if (at != null) nextAts.put(k, at);
                     }
                 })
                 .then(Mono.fromRunnable(() -> {
@@ -275,6 +316,8 @@ public class RevocationListService {
                     reasons.putAll(nextReasons);
                     keyDomains.clear();
                     keyDomains.putAll(nextDomains);
+                    revokedAts.clear();
+                    revokedAts.putAll(nextAts);
                     lastRefreshAt = Instant.now();
                     log.debug("[revocation] refreshed: {} keys", next.size());
                 }))
@@ -402,6 +445,8 @@ public class RevocationListService {
                     else reasons.remove(key);
                     if (stored.owner() != null) keyDomains.put(key, stored.owner());
                     else keyDomains.remove(key);
+                    if (stored.revokedAt() != null) revokedAts.put(key, stored.revokedAt());
+                    else revokedAts.remove(key);
                     if (stored.written()) {
                         log.info("[revocation] revoked key={} ttl={}s domain={} reason={}",
                                 key, ttl, owner, reason);
@@ -417,7 +462,8 @@ public class RevocationListService {
     /** What {@link #writeKeepingLaterExpiry} left in the row: {@code written} is false when
      *  an existing, later-expiring row was kept as it was. */
     private record StoredRevocation(boolean written, @Nullable String reason,
-                                    @Nullable String owner, @Nullable Instant expiresAt) {}
+                                    @Nullable String owner, @Nullable Instant expiresAt,
+                                    @Nullable Instant revokedAt) {}
 
     private Mono<StoredRevocation> writeKeepingLaterExpiry(String key, String reason, Instant now,
                                                            Instant expiresAt, long ttl,
@@ -433,16 +479,17 @@ public class RevocationListService {
                         "no result row for the conditional insert of " + key)))
                 .flatMap(row -> {
                     if (row.getBoolean(APPLIED)) {
-                        return Mono.just(new StoredRevocation(true, reason, owner, expiresAt));
+                        return Mono.just(new StoredRevocation(true, reason, owner, expiresAt, now));
                     }
                     // Not applied: the row is already there and came back with the result.
                     Instant storedExpiry = row.getInstant("expires_at");   // null on a row an older gateway wrote
                     String storedReason = row.getString("reason");
                     String storedOwner = normalizeDomain(row.getString("domain"));
+                    Instant storedRevokedAt = row.getInstant("revoked_at");   // a kept row keeps ITS time
                     return currentExpiryOf(key, storedExpiry).flatMap(current -> {
                         if (current.isPresent() && !expiresAt.isAfter(current.get())) {
                             return Mono.just(new StoredRevocation(false, storedReason, storedOwner,
-                                    current.get()));
+                                    current.get(), storedRevokedAt));
                         }
                         if (current.isEmpty()) {
                             // Gone between the conditional insert and the TTL read (expired or
@@ -453,7 +500,7 @@ public class RevocationListService {
                         return Mono.from(cql.execute(UPDATE_IF_EXPIRY_TEMPLATE.formatted(ttl),
                                         reason, now, expiresAt, owner, key, storedExpiry))
                                 .flatMap(applied -> applied
-                                        ? Mono.just(new StoredRevocation(true, reason, owner, expiresAt))
+                                        ? Mono.just(new StoredRevocation(true, reason, owner, expiresAt, now))
                                         : writeKeepingLaterExpiry(key, reason, now, expiresAt, ttl,
                                                 owner, attempt + 1));
                     });
@@ -512,6 +559,7 @@ public class RevocationListService {
                     }
                     reasons.remove(key);
                     keyDomains.remove(key);
+                    revokedAts.remove(key);
                     log.info("[revocation] cleared key={}", key);
                 })
                 .then();
