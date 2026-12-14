@@ -142,7 +142,14 @@ class SecurityConfigPathGateSliceTest extends SecuritySliceSupport {
                 // definition, so a 401 here makes a correctly-routed reset
                 // unreachable no matter what the route table says.
                 "/bff/password-reset/request",
-                "/bff/password-reset/confirm")) {
+                "/bff/password-reset/confirm",
+                // The sign-in options the PRE-AUTH login page reads to draw its
+                // Google/Discord buttons (hugmesh-user-bff-api#87).
+                "/bff/login-options",
+                // The Google / Discord hand-off (hugmesh-generator#1107).
+                "/bff/oauth/providers",
+                "/bff/oauth/google/start", "/bff/oauth/google/callback",
+                "/bff/oauth/discord/start", "/bff/oauth/discord/callback")) {
             client.get().uri(path).exchange()
                     .expectStatus().value(s -> assertNot401Nor403(path, s));
         }
@@ -389,6 +396,16 @@ class SecurityConfigPathGateSliceTest extends SecuritySliceSupport {
     }
 
     @Test
+    void anonymous_deniedOn_loginOptionsSubtree() {
+        // /bff/login-options is public as an EXACT path only. A sibling added under it
+        // later must be opened on purpose, not inherit anonymous access from a subtree.
+        client.get().uri("/bff/login-options/_probe").exchange().expectStatus().isUnauthorized();
+        // Same for the hand-off: only the named providers' start/callback are open.
+        client.get().uri("/bff/oauth/other/start").exchange().expectStatus().isUnauthorized();
+        client.get().uri("/bff/oauth/google/_probe").exchange().expectStatus().isUnauthorized();
+    }
+
+    @Test
     void anonymous_deniedOn_infraPath() {
         // Infra paths are NEVER public — anonymous gets 401 (no auth) at the floor.
         client.get().uri("/actuator/health").exchange().expectStatus().isUnauthorized();
@@ -417,6 +434,10 @@ class SecurityConfigPathGateSliceTest extends SecuritySliceSupport {
                 "/api/auth/token", "/api/registration/start", "/api/login/options",
                 "/bff/public/announcements/login", "/bff/public/appeal-contact",
                 "/bff/password-reset/request", "/bff/password-reset/confirm",
+                "/bff/login-options", "/bff/login-options/_probe",
+                "/bff/oauth/providers", "/bff/oauth/google/start", "/bff/oauth/google/callback",
+                "/bff/oauth/discord/start", "/bff/oauth/discord/callback",
+                "/bff/oauth/other/start", "/bff/oauth/google/_probe",
                 "/bff/login", "/bff/register", "/bff/register/start", "/bff/register/complete",
                 "/bff/register/google", "/bff/register/discord",
                 "/_matrix/client/versions", "/api/v1/timelines/public",

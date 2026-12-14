@@ -785,6 +785,14 @@ final class CanonicalSeed {
                 // ·· pre-auth password reset (anonymous, like /bff/login) ··
                 r(FE, "/bff/password-reset/request", "PUBLIC"),
                 r(FE, "/bff/password-reset/confirm", "PUBLIC"),
+                // ·· pre-auth sign-in options (anonymous, like /bff/login) ··
+                r(FE, "/bff/login-options",          "PUBLIC"),
+                // ·· pre-auth Google / Discord hand-off (exact paths) ··
+                r(FE, "/bff/oauth/providers",        "PUBLIC"),
+                r(FE, "/bff/oauth/google/start",     "PUBLIC"),
+                r(FE, "/bff/oauth/google/callback",  "PUBLIC"),
+                r(FE, "/bff/oauth/discord/start",    "PUBLIC"),
+                r(FE, "/bff/oauth/discord/callback", "PUBLIC"),
                 // ·· BFF tiers ··
                 r(FE, "/bff/mod/**",                       "ROLE_MOD"),
                 r(FE, "/bff/mod/**",                       "ROLE_ADMIN"),
