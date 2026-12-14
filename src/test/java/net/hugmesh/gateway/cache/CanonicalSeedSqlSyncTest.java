@@ -103,7 +103,17 @@ class CanonicalSeedSqlSyncTest {
             new Key(FE, "/social/matrix/**", "ROLE_MATRIX", true),
             new Key(FE, "/social/matrix/**", "ROLE_MOD", true),
             new Key(FE, "/social/mastodon/**", "ROLE_MASTODON", true),
-            new Key(FE, "/social/mastodon/**", "ROLE_MOD", true));
+            new Key(FE, "/social/mastodon/**", "ROLE_MOD", true),
+            // the pre-auth sign-in options and Google / Discord hand-off rows. The
+            // generator half (fe routes + these PUBLIC rows) is hugmesh-generator#1406,
+            // which the vendored copy predates: once the copy is refreshed,
+            // namedDivergences_areStillReal says to drop these six.
+            new Key(FE, "/bff/login-options", "PUBLIC", true),
+            new Key(FE, "/bff/oauth/providers", "PUBLIC", true),
+            new Key(FE, "/bff/oauth/google/start", "PUBLIC", true),
+            new Key(FE, "/bff/oauth/google/callback", "PUBLIC", true),
+            new Key(FE, "/bff/oauth/discord/start", "PUBLIC", true),
+            new Key(FE, "/bff/oauth/discord/callback", "PUBLIC", true));
 
     /** The seed's row-scoped decision-28 UPDATE, whitespace-normalised. */
     static final String TARGETED_MFA_UPDATE =

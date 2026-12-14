@@ -463,6 +463,23 @@ public class SecurityConfig {
             "/bff/password-reset/request",
             "/bff/password-reset/confirm",
             "/bff/login",
+            // SIGN-IN OPTIONS. user-bff's GET /bff/login-options (LoginOptionsController,
+            // hugmesh-user-bff-api#87) tells the PRE-AUTH login page which providers
+            // (Google, Discord) this mesh offers, so it is read before anyone has a
+            // session, exactly like /bff/login above. It carries no secrets (provider
+            // ids and a registration flag only). EXACT path, mirroring user-bff's own
+            // permitAll and the CanonicalSeed.fe() PUBLIC row.
+            "/bff/login-options",
+            // GOOGLE / DISCORD SIGN-IN HAND-OFF (user-bff OAuthController,
+            // hugmesh-generator#1107): the provider list, the redirect out and the
+            // provider's return, all before a session exists. EXACT paths for the two
+            // providers user-bff knows, never /bff/oauth/**, so a new provider is opened
+            // on purpose; user-bff 404s a provider that is not configured.
+            "/bff/oauth/providers",
+            "/bff/oauth/google/start",
+            "/bff/oauth/google/callback",
+            "/bff/oauth/discord/start",
+            "/bff/oauth/discord/callback",
     };
 
     /**
