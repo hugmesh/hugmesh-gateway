@@ -156,6 +156,9 @@ final class CanonicalSeed {
             "seed:" + FE + ":/bff/admin/phone-fleet/**:ROLE_FLEET_ADMIN",
             "seed:" + FE + ":/bff/admin/phone-fleet/**:ROLE_ADMIN",
             "seed:" + FE + ":/bff/admin/phone-fleet/**:ROLE_SUPERADMIN",
+            "seed:" + FE + ":/bff/admin/members/**:ROLE_MOD",
+            "seed:" + FE + ":/bff/admin/members/**:ROLE_ADMIN",
+            "seed:" + FE + ":/bff/admin/members/**:ROLE_SUPERADMIN",
             "seed:" + FE + ":/bff/admin/**:ROLE_ADMIN",
             "seed:" + FE + ":/bff/superadmin/**:ROLE_SUPERADMIN",
             "seed:" + FE + ":/bff/wiki/admin/**:ROLE_ADMIN",
@@ -329,30 +332,11 @@ final class CanonicalSeed {
                 r(BE, "/bff/image-builds/arch/**", "ROLE_SUPERADMIN"),  // arch/core builds: superadmin only (wins, longer)
                 r(BE, "/bff/image-builds/**",      "ROLE_IMAGE_BUILDER"), // mesh-workload builds: granted capability
                 r(BE, "/bff/superadmin/**",        "ROLE_SUPERADMIN"),  // infra control plane (tailnet)
-                // ── hugmesh-games (OPTIONAL slug `games`) ──────────────────
-                // The games portal floor + namespace admin API on the games host.
-                // The admin API surface is namespaced under /games/** so it does
-                // NOT collide with the platform /api/admin/** row; it keys on the
-                // DERIVED composite ROLE_GAMES_ADMIN ONLY (= ROLE_GAMES intersect
-                // (ROLE_ADMIN union ROLE_MOD), materialized in Casdoor by
-                // games-admin-sync), so the gateway's OR-of-allow table still
-                // yields the AND — a single role (plain ROLE_GAMES / ROLE_ADMIN /
-                // ROLE_MOD) is default-deny on the admin API. Because
-                // /games/api/admin/** is LONGER than the /games/** portal floor,
-                // longest-pattern-match makes it the deciding rule on the admin API
-                // while the portal floor governs the rest of /games/**. The portal
-                // floor keys on the network-wide ROLE_GAMES access role (a games
-                // BAN is role removal -> governed-but-ungranted -> DENY); ROLE_ADMIN
-                // and ROLE_MOD are PAIRED (supersets the converter does NOT
-                // auto-grant ROLE_GAMES to). Mirrors the cluster Postgres seed; when
-                // the games slug is deselected gate_optional_services prunes the
-                // Postgres rows + the games host route, but this baked floor stays
-                // closed-by-default so the games surface is never UNGOVERNED on the
-                // datastore-unreachable fallback.
-                r(BE, "/games/api/admin/**",    "ROLE_GAMES_ADMIN"), // games namespace admin API (games + (admin|mod) ONLY; wins, longer)
-                r(BE, "/games/**",              "ROLE_GAMES"),       // games portal floor (games-access)
-                r(BE, "/games/**",              "ROLE_ADMIN"),       // (admins superset)
-                r(BE, "/games/**",              "ROLE_MOD"),         // (mods superset)
+                // ── hugmesh-games: NO be rows ──────────────────────────────
+                // The be-gateway no longer routes the games portal host, and its
+                // /games rows never matched what that host served (/api/**). The
+                // cluster seed retired them (DELETE in 20-schema.sql), so this
+                // floor carries none either: an unrouted path needs no row.
                 // hugmesh-apis floor (NOT a homeserver surface) keeps ROLE_USER.
                 r(BE, "/api/**",                "ROLE_USER"),
                 r(BE, "/api/admin/**",          "ROLE_ADMIN"),
@@ -506,6 +490,17 @@ final class CanonicalSeed {
                 // the Casdoor /api/login leg SERVER-SIDE and mints the opaque bff_
                 // session; no token or Casdoor URL ever reaches the browser.
                 r(FE, "/login/**",          "PUBLIC"),
+                // Matrix and assistant SSO browser hops (m.login.sso and the chat web
+                // app): the right to connect is checked once, in user-bff's authorize
+                // endpoint, so these hops are PUBLIC (a signed-in browser must not be
+                // bounced by the broad /_matrix/** ROLE_MATRIX rows). Every versioned
+                // redirect spelling is listed: PathPattern has no mid-pattern **.
+                r(FE, "/oauth/matrix/authorize",                                    "PUBLIC"),
+                r(FE, "/oauth/assistant/authorize",                                 "PUBLIC"),
+                r(FE, "/_matrix/client/v3/login/sso/**",                          "PUBLIC"),
+                r(FE, "/_matrix/client/r0/login/sso/**",                          "PUBLIC"),
+                r(FE, "/_matrix/client/unstable/login/sso/**",                    "PUBLIC"),
+                r(FE, "/_matrix/client/unstable/org.matrix.msc2858/login/sso/**", "PUBLIC"),
                 r(FE, "/admin/**",          "ROLE_ADMIN"),
                 r(FE, "/bff/login",         "PUBLIC"),
                 r(FE, "/bff/register/**",   "ROLE_USER"),
@@ -545,6 +540,11 @@ final class CanonicalSeed {
                 r(FE, "/bff/admin/phone-fleet/**", "ROLE_FLEET_ADMIN"),
                 r(FE, "/bff/admin/phone-fleet/**", "ROLE_ADMIN"),
                 r(FE, "/bff/admin/phone-fleet/**", "ROLE_SUPERADMIN"),
+                // add-member: moderators may create plain members (admin-bff limits the
+                // roles each caller may grant); longer than /bff/admin/**, so pair all three.
+                r(FE, "/bff/admin/members/**", "ROLE_MOD"),
+                r(FE, "/bff/admin/members/**", "ROLE_ADMIN"),
+                r(FE, "/bff/admin/members/**", "ROLE_SUPERADMIN"),
                 r(FE, "/bff/admin/**",      "ROLE_ADMIN"),
                 // ── SUPERADMIN PLATFORM CONSOLE at the PUBLIC BROWSER DOOR ────
                 // #244 = ACCEPT (decision 41, 2026-09-17). This is the DUAL-WRITE
@@ -687,11 +687,13 @@ final class CanonicalSeed {
                 //                        `games-ui`) and the shell's deep-link paths.
                 // The remote's bundle lives under /games/, NEVER under /games/admin/,
                 // so the longer admin rows keep gating only the admin HTML path and
-                // the admin API while the floor governs everything else. Same floor
-                // shape as the be-gateway rows: ROLE_GAMES is the network-wide
-                // games-access role (a games BAN is role removal -> governed-but-
-                // ungranted -> DENY); ROLE_ADMIN and ROLE_MOD are PAIRED supersets
-                // the converter does NOT auto-grant ROLE_GAMES to. Longest-pattern-
+                // the admin API while the floor governs everything else. ROLE_GAMES is
+                // the network-wide games-access role (a games BAN is role removal ->
+                // governed-but-ungranted -> DENY); ROLE_ADMIN is PAIRED (a superset
+                // the converter does NOT auto-grant ROLE_GAMES to). A platform mod
+                // without ROLE_GAMES no longer reaches the games screens or member
+                // API, as in the cluster seed; a mod who plays holds ROLE_GAMES like
+                // anyone else. Longest-pattern-
                 // match keeps the two admin rows deciding their own subtrees.
                 // DUAL-WRITE PARTNERS (byte-for-byte on pattern, role, allow):
                 // compose/route-access-seed.sql and the generator cluster seed
@@ -700,10 +702,22 @@ final class CanonicalSeed {
                 r(FE, "/games/api/admin/**", "ROLE_GAMES_ADMIN"), // games BFF admin API (games + (admin|mod) ONLY; wins, longer)
                 r(FE, "/games/api/**",       "ROLE_GAMES"),       // games BFF member API (games-access)
                 r(FE, "/games/api/**",       "ROLE_ADMIN"),       // (admins superset)
-                r(FE, "/games/api/**",       "ROLE_MOD"),         // (mods superset)
                 r(FE, "/games/**",           "ROLE_GAMES"),       // games remote + deep links (games-access)
                 r(FE, "/games/**",           "ROLE_ADMIN"),       // (admins superset)
-                r(FE, "/games/**",           "ROLE_MOD"),         // (mods superset)
+                // RPG and visual-novel makers (publisher tools): the editor apps and their
+                // side-service APIs.
+                r(FE, "/games-rpg-maker/**", "ROLE_GAMES_PUBLISHER"),
+                r(FE, "/games-rpg-maker/**", "ROLE_GAMES_ADMIN"),
+                r(FE, "/games-rpg-maker/**", "ROLE_ADMIN"),
+                r(FE, "/games-vn-maker/**",  "ROLE_GAMES_PUBLISHER"),
+                r(FE, "/games-vn-maker/**",  "ROLE_GAMES_ADMIN"),
+                r(FE, "/games-vn-maker/**",  "ROLE_ADMIN"),
+                r(FE, "/api/rpg/**",         "ROLE_GAMES_PUBLISHER"),
+                r(FE, "/api/rpg/**",         "ROLE_GAMES_ADMIN"),
+                r(FE, "/api/rpg/**",         "ROLE_ADMIN"),
+                r(FE, "/api/vn/**",          "ROLE_GAMES_PUBLISHER"),
+                r(FE, "/api/vn/**",          "ROLE_GAMES_ADMIN"),
+                r(FE, "/api/vn/**",          "ROLE_ADMIN"),
                 // ── SERVICE-ONLY INTERNAL INGEST SURFACES: explicit DENY ──────
                 // The fe route table (generator specs/cluster/apps/20-gateway-fe.yaml)
                 // carries `/bff/user/**` -> user-bff, `/bff/mesh/**` -> mesh-bff and a

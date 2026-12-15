@@ -53,8 +53,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class CanonicalSeedSqlSyncTest {
 
-    static final String VENDORED_COMMIT = "c9fb3e98285524e3f8ced8370ed3a769aa9128cd";
-    static final String VENDORED_BLOB = "12c492e65d0d87f289639f5b4327b2ec8f7bcd58";
+    static final String VENDORED_COMMIT = "7f34634106beb7181651e125b5eaee56bd13b1eb";
+    static final String VENDORED_BLOB = "371f1b9fb461efa02fcb9f5b78a626982d2d8280";
     private static final String RESOURCE = "/route-access/generator-20-schema.sql";
 
     private static final String PKI = CanonicalSeed.PKI;
@@ -72,9 +72,6 @@ class CanonicalSeedSqlSyncTest {
      * Cluster-seed rows deliberately NOT baked. Each is pinned by its own test too.
      */
     static final Map<Key, String> SQL_ONLY = Map.of(
-            new Key(PKI, "/**", "ROLE_SUPERADMIN", true),
-            "decision 79 = B: headscale's SUPERADMIN floor moved to SecurityConfig's Host gate; "
-            + "no seed ships a bare /** row (noSeed_shipsABareDoubleStarRow_zeroExceptions)",
             new Key(FE, "/social/matrix/**", "ROLE_USER", true),
             "the fe social shells stay congruent with the be platform gates "
             + "(canonicalSeed_feGateway_socialShellsGatedByPlatformRoles)",
@@ -103,17 +100,7 @@ class CanonicalSeedSqlSyncTest {
             new Key(FE, "/social/matrix/**", "ROLE_MATRIX", true),
             new Key(FE, "/social/matrix/**", "ROLE_MOD", true),
             new Key(FE, "/social/mastodon/**", "ROLE_MASTODON", true),
-            new Key(FE, "/social/mastodon/**", "ROLE_MOD", true),
-            // the pre-auth sign-in options and Google / Discord hand-off rows. The
-            // generator half (fe routes + these PUBLIC rows) is hugmesh-generator#1406,
-            // which the vendored copy predates: once the copy is refreshed,
-            // namedDivergences_areStillReal says to drop these six.
-            new Key(FE, "/bff/login-options", "PUBLIC", true),
-            new Key(FE, "/bff/oauth/providers", "PUBLIC", true),
-            new Key(FE, "/bff/oauth/google/start", "PUBLIC", true),
-            new Key(FE, "/bff/oauth/google/callback", "PUBLIC", true),
-            new Key(FE, "/bff/oauth/discord/start", "PUBLIC", true),
-            new Key(FE, "/bff/oauth/discord/callback", "PUBLIC", true));
+            new Key(FE, "/social/mastodon/**", "ROLE_MOD", true));
 
     /** The seed's row-scoped decision-28 UPDATE, whitespace-normalised. */
     static final String TARGETED_MFA_UPDATE =
