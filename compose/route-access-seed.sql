@@ -30,6 +30,17 @@ CREATE TABLE IF NOT EXISTS gateway_route_access (
 ALTER TABLE gateway_route_access ADD COLUMN IF NOT EXISTS domain text;
 CREATE INDEX IF NOT EXISTS idx_route_access_gw ON gateway_route_access (gateway, url_pattern);
 
+-- Retire the games rows an earlier seed run inserted (the INSERT below is ON
+-- CONFLICT DO NOTHING, so dropping a tuple from it alone leaves an old volume's
+-- row in place). Same retirement as the generator cluster seed.
+DELETE FROM gateway_route_access
+ WHERE gateway = 'hugmesh-be-gateway'
+   AND url_pattern IN ('/games/api/admin/' || '**', '/games/' || '**');
+DELETE FROM gateway_route_access
+ WHERE gateway = 'hugmesh-fe-gateway'
+   AND url_pattern IN ('/games/api/' || '**', '/games/' || '**')
+   AND role = 'ROLE_MOD';
+
 INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- pki-gateway (id.hugmesh.net -> casdoor)
   ('hugmesh-pki-gateway',  '/api/auth/**',          'ROLE_USER',  true),
@@ -94,24 +105,9 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   ('hugmesh-be-gateway',   '/bff/superadmin/**',        'ROLE_SUPERADMIN',    true),  -- superadmin infra console (tailnet)
   ('hugmesh-be-gateway',   '/api/**',               'ROLE_USER',     true),
   ('hugmesh-be-gateway',   '/api/admin/**',         'ROLE_ADMIN',    true),
-  -- ── games portal + games namespace admin API (be-gateway) ──────────────────
-  -- SECOND dual-write gap on this same file (skeptic finding F2, round 3). The
-  -- cluster Postgres seed and the baked CanonicalSeed.be() both carry these four
-  -- rows; this local-dev copy carried NONE, and the /v1 fix alone would have left
-  -- the file still drifting. It matters MORE than the /v1 gap it sits beside:
-  -- no be-gateway pattern in this file is /games-prefixed, so /games/api/admin/**
-  -- matched nothing, decide() returned NO_RULE, and NO_RULE FORWARDS — an ADMIN
-  -- surface left ungoverned by this layer in any stack pointed at this seed,
-  -- versus a ROLE_USER capability floor for /v1.
-  -- ROLE_GAMES is the games-access capability; ROLE_ADMIN and ROLE_MOD are PAIRED
-  -- supersets here (the converter does NOT auto-grant ROLE_GAMES to them), which
-  -- is why the games floor carries an admin pairing where the /v1 floors above do
-  -- not. The namespace admin API is LONGER, so longest-pattern-match keeps it on
-  -- ROLE_GAMES_ADMIN rather than widening it to the portal floor.
-  ('hugmesh-be-gateway',   '/games/api/admin/**',   'ROLE_GAMES_ADMIN', true),  -- games namespace admin API (wins, longer)
-  ('hugmesh-be-gateway',   '/games/**',             'ROLE_GAMES',       true),  -- games portal floor (games-access)
-  ('hugmesh-be-gateway',   '/games/**',             'ROLE_ADMIN',       true),  -- (admins superset)
-  ('hugmesh-be-gateway',   '/games/**',             'ROLE_MOD',         true),  -- (mods superset)
+  -- No be-gateway games rows: the be-gateway no longer routes the games portal
+  -- host, and the cluster seed retired its /games rows (see the DELETEs above
+  -- this INSERT). Mirrors CanonicalSeed.be().
   -- ── edge-AI /v1 path space (be-gateway) ────────────────────────────────────
   -- A path space DISTINCT from /api/** above, fronted by three OPTIONAL slugs:
   -- edge-ai-tts (/v1/synthesize/**, matrix-ui voice synthesis), edge-ai-analysis
@@ -211,6 +207,14 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- layers open the same surface. The user-bff drives the Casdoor /api/login leg
   -- server-side and mints the opaque bff_ session (no token reaches the browser).
   ('hugmesh-fe-gateway',   '/login/**',             'PUBLIC',     true),
+  -- Matrix and assistant SSO browser hops: PUBLIC (user-bff's authorize endpoint
+  -- checks the right to connect). Every versioned redirect spelling is listed.
+  ('hugmesh-fe-gateway',   '/oauth/matrix/authorize',                                    'PUBLIC', true),
+  ('hugmesh-fe-gateway',   '/oauth/assistant/authorize',                                 'PUBLIC', true),
+  ('hugmesh-fe-gateway',   '/_matrix/client/v3/login/sso/**',                          'PUBLIC', true),
+  ('hugmesh-fe-gateway',   '/_matrix/client/r0/login/sso/**',                          'PUBLIC', true),
+  ('hugmesh-fe-gateway',   '/_matrix/client/unstable/login/sso/**',                    'PUBLIC', true),
+  ('hugmesh-fe-gateway',   '/_matrix/client/unstable/org.matrix.msc2858/login/sso/**', 'PUBLIC', true),
   ('hugmesh-fe-gateway',   '/admin/**',             'ROLE_ADMIN', true),
   ('hugmesh-fe-gateway',   '/bff/login',            'PUBLIC',     true),
   ('hugmesh-fe-gateway',   '/bff/register/**',      'ROLE_USER',  true),
@@ -231,6 +235,11 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   ('hugmesh-fe-gateway',   '/bff/admin/phone-fleet/**', 'ROLE_FLEET_ADMIN', true),
   ('hugmesh-fe-gateway',   '/bff/admin/phone-fleet/**', 'ROLE_ADMIN',       true),
   ('hugmesh-fe-gateway',   '/bff/admin/phone-fleet/**', 'ROLE_SUPERADMIN',  true),
+  -- add-member: moderators may create plain members (admin-bff limits the roles
+  -- each caller may grant). Mirrors the baked CanonicalSeed.fe() rows.
+  ('hugmesh-fe-gateway',   '/bff/admin/members/**', 'ROLE_MOD',        true),
+  ('hugmesh-fe-gateway',   '/bff/admin/members/**', 'ROLE_ADMIN',      true),
+  ('hugmesh-fe-gateway',   '/bff/admin/members/**', 'ROLE_SUPERADMIN', true),
   ('hugmesh-fe-gateway',   '/bff/admin/**',         'ROLE_ADMIN', true),
   -- Superadmin platform console at the PUBLIC browser door (hugmesh-generator#244
   -- = ACCEPT, decision 41, 2026-09-17). Dual-write partner of the baked
@@ -263,21 +272,32 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- path, the games BFF admin API (fe route `games-bff`, StripPrefix=1), the
   -- games BFF member API, and the `games` native-federation remote (fe route
   -- `games-ui`: remoteEntry.json + chunks live under /games/, never under
-  -- /games/admin/). The two admin rows carry the same games + (admin|mod) gate as
-  -- the be-gateway games rows: keyed on the DERIVED composite ROLE_GAMES_ADMIN
+  -- /games/admin/). The two admin rows carry the games + (admin|mod) gate, keyed on the DERIVED composite ROLE_GAMES_ADMIN
   -- ONLY, so a single role is default-deny and the one allow row encodes the AND;
   -- being LONGER they win longest-pattern-match over the floors beneath them.
   -- The two floors key on the network-wide ROLE_GAMES access role with ROLE_ADMIN
-  -- and ROLE_MOD PAIRED (the converter does not auto-grant ROLE_GAMES to them).
+  -- PAIRED (the converter does not auto-grant ROLE_GAMES to it). A platform mod
+  -- without ROLE_GAMES no longer reaches the games screens or member API.
   -- Mirrors the baked CanonicalSeed.fe() rows + the cluster seed, byte-for-byte.
   ('hugmesh-fe-gateway',   '/games/admin/**',       'ROLE_GAMES_ADMIN', true),  -- games namespace admin UI (wins, longer)
   ('hugmesh-fe-gateway',   '/games/api/admin/**',   'ROLE_GAMES_ADMIN', true),  -- games BFF admin API (wins, longer)
   ('hugmesh-fe-gateway',   '/games/api/**',         'ROLE_GAMES',       true),  -- games BFF member API (games-access)
   ('hugmesh-fe-gateway',   '/games/api/**',         'ROLE_ADMIN',       true),  -- (admins superset)
-  ('hugmesh-fe-gateway',   '/games/api/**',         'ROLE_MOD',         true),  -- (mods superset)
   ('hugmesh-fe-gateway',   '/games/**',             'ROLE_GAMES',       true),  -- games remote + deep links (games-access)
   ('hugmesh-fe-gateway',   '/games/**',             'ROLE_ADMIN',       true),  -- (admins superset)
-  ('hugmesh-fe-gateway',   '/games/**',             'ROLE_MOD',         true),  -- (mods superset)
+  -- RPG and visual-novel makers (publisher tools).
+  ('hugmesh-fe-gateway',   '/games-rpg-maker/**',   'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',   '/games-rpg-maker/**',   'ROLE_GAMES_ADMIN',     true),
+  ('hugmesh-fe-gateway',   '/games-rpg-maker/**',   'ROLE_ADMIN',           true),
+  ('hugmesh-fe-gateway',   '/games-vn-maker/**',    'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',   '/games-vn-maker/**',    'ROLE_GAMES_ADMIN',     true),
+  ('hugmesh-fe-gateway',   '/games-vn-maker/**',    'ROLE_ADMIN',           true),
+  ('hugmesh-fe-gateway',   '/api/rpg/**',           'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',   '/api/rpg/**',           'ROLE_GAMES_ADMIN',     true),
+  ('hugmesh-fe-gateway',   '/api/rpg/**',           'ROLE_ADMIN',           true),
+  ('hugmesh-fe-gateway',   '/api/vn/**',            'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',   '/api/vn/**',            'ROLE_GAMES_ADMIN',     true),
+  ('hugmesh-fe-gateway',   '/api/vn/**',            'ROLE_ADMIN',           true),
   -- SERVICE-ONLY INTERNAL INGEST SURFACES: explicit DENY. The fe route table
   -- Ant-matches `/bff/user/**` -> user-bff, `/bff/mesh/**` -> mesh-bff and the
   -- `/bff/**` -> admin-bff catch-all, so those `**` predicates DO route the

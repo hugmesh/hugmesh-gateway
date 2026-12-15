@@ -1430,52 +1430,24 @@ class GatewayRouteAccessServiceTest {
     }
 
     @Test
-    void composeSeed_beGateway_gamesSurface_resolves_andTheAdminApiIsNotUngoverned() {
-        // The behavioural half of F2, phrased the way the /v1 test is: it is not
-        // enough that the rows are PRESENT, the dev seed must actually decide these
-        // paths. Before the four rows landed every assertion below answered NO_RULE
-        // (-> forward), including the namespace ADMIN API.
-        var rules = composeSeedRulesFor("hugmesh-be-gateway");
-        var s = new GatewayRouteAccessService(null, null, "hugmesh-be-gateway", true, false, null);
-        s.primeForTest(rules);
-
-        // Portal floor: governed, and the capability + its two supersets reach it.
-        for (String path : List.of("/games", "/games/", "/games/catalog", "/games/play/xyz")) {
-            assertThat(s.decide(path, "default", List.of(), List.of()))
-                .as("%s must RESOLVE to a rule in the dev seed (never NO_RULE)", path)
-                .isEqualTo(Decision.DENY);
-            assertThat(s.decide(path, "default", List.of("u1"), List.of("ROLE_USER")))
-                .as("a plain ROLE_USER holds no games-access capability")
-                .isEqualTo(Decision.DENY);
-            assertThat(s.decide(path, "default", List.of("u1"), List.of("ROLE_GAMES")))
-                .isEqualTo(Decision.ALLOW);
-            assertThat(s.decide(path, "default", List.of("u1"), List.of("ROLE_ADMIN")))
-                .isEqualTo(Decision.ALLOW);
-            assertThat(s.decide(path, "default", List.of("u1"), List.of("ROLE_MOD")))
-                .isEqualTo(Decision.ALLOW);
+    void beGateway_carriesNoRetiredGamesRows_inEitherSeed() {
+        // The be-gateway no longer routes the games portal host, and its /games
+        // rows never matched what that host served (/api/**): the generator cluster
+        // seed DELETEs them (hugmesh-generator route-access/initdb/20-schema.sql).
+        // The baked floor and the compose seed follow it, so neither carries a be
+        // /games/** or /games/api/admin/** row. The games-services console rows
+        // (/games/servers/**) are a different surface and stay.
+        var seeds = java.util.Map.of(
+                "CanonicalSeed.be", CanonicalSeed.forGateway("hugmesh-be-gateway"),
+                "compose/route-access-seed.sql", composeSeedRulesFor("hugmesh-be-gateway"));
+        for (var e : seeds.entrySet()) {
+            assertThat(e.getValue())
+                .as("%s must not carry a retired be games row", e.getKey())
+                .noneMatch(r -> "/games/**".equals(r.urlPattern()) || "/games/api/admin/**".equals(r.urlPattern()));
+            assertThat(e.getValue())
+                .as("%s keeps the games-services console floor", e.getKey())
+                .anyMatch(r -> "/games/servers/**".equals(r.urlPattern()) && r.allow());
         }
-
-        // Namespace admin API: LONGER pattern wins, so the portal floor must NOT
-        // widen onto it. This is the row whose absence left an admin surface at
-        // NO_RULE -> forward.
-        String adminApi = "/games/api/admin/purge";
-        assertThat(s.decide(adminApi, "default", List.of(), List.of()))
-            .as("the games namespace admin API must be GOVERNED, not NO_RULE")
-            .isEqualTo(Decision.DENY);
-        for (String role : List.of("ROLE_USER", "ROLE_GAMES", "ROLE_ADMIN", "ROLE_MOD")) {
-            assertThat(s.decide(adminApi, "default", List.of("u1"), List.of(role)))
-                .as("%s must NOT reach the games namespace admin API by longest-match", role)
-                .isEqualTo(Decision.DENY);
-        }
-        assertThat(s.decide(adminApi, "default", List.of("u1"), List.of("ROLE_GAMES_ADMIN")))
-            .isEqualTo(Decision.ALLOW);
-
-        // The /games rows must not leak onto the neighbouring /api/** floor.
-        assertThat(s.decide("/api/reports/q3", "default", List.of("u1"), List.of("ROLE_GAMES")))
-            .as("ROLE_GAMES alone must not reach the hugmesh-apis floor")
-            .isEqualTo(Decision.DENY);
-        assertThat(s.decide("/api/reports/q3", "default", List.of("u1"), List.of("ROLE_USER")))
-            .isEqualTo(Decision.ALLOW);
     }
 
     // ── The fe-gateway block in the LOCAL-DEV Postgres seed (issue #34) ─────────
@@ -1635,57 +1607,6 @@ class GatewayRouteAccessServiceTest {
     // ── hugmesh-games (OPTIONAL slug) floor — DB-seed parity ───────────────
 
     @Test
-    void canonicalSeed_beGateway_gamesPortalFloor_gatedByGamesAccessRole() {
-        // The games portal floor /games/** is gated by the network-wide ROLE_GAMES
-        // access role (NOT the broad ROLE_USER floor): a plain ROLE_USER is DENIED,
-        // a ROLE_GAMES holder is ALLOWED, and a games BAN (role removal) closes the
-        // portal. ROLE_ADMIN + ROLE_MOD are paired (supersets) so they keep reaching
-        // it. Without this baked floor the games surface would be UNGOVERNED on the
-        // datastore-unreachable fallback.
-        var seed = CanonicalSeed.forGateway("hugmesh-be-gateway");
-        var s = new GatewayRouteAccessService(null, null, "hugmesh-be-gateway", true, false, null);
-        s.primeForTest(seed);
-        // a plain authenticated user (no games access) is DENIED on the games surface
-        assertThat(s.decide("/games/lobby", "default", List.of("u1"), List.of("ROLE_USER")))
-            .as("plain ROLE_USER must NOT reach the games portal")
-            .isEqualTo(Decision.DENY);
-        // a games member is ALLOWED
-        assertThat(s.decide("/games/lobby", "default", List.of("u1"), List.of("ROLE_USER", "ROLE_GAMES")))
-            .as("ROLE_GAMES must reach the games portal")
-            .isEqualTo(Decision.ALLOW);
-        // admins + mods are paired supersets
-        assertThat(s.decide("/games/lobby", "default", List.of("u1"), List.of("ROLE_USER", "ROLE_ADMIN")))
-            .isEqualTo(Decision.ALLOW);
-        assertThat(s.decide("/games/lobby", "default", List.of("u1"), List.of("ROLE_USER", "ROLE_MOD")))
-            .isEqualTo(Decision.ALLOW);
-    }
-
-    @Test
-    void canonicalSeed_beGateway_gamesAdminApi_isGamesAdminComposite_byLongestMatch() {
-        // The games namespace admin API /games/api/admin/** is keyed on the DERIVED
-        // composite ROLE_GAMES_ADMIN ONLY (= ROLE_GAMES intersect (ADMIN|MOD)), and
-        // it is LONGER than the /games/** portal floor so longest-pattern-match makes
-        // it the deciding rule. Neither ROLE_GAMES alone nor ROLE_ADMIN alone reaches
-        // it — only the materialized composite authority.
-        var seed = CanonicalSeed.forGateway("hugmesh-be-gateway");
-        var s = new GatewayRouteAccessService(null, null, "hugmesh-be-gateway", true, false, null);
-        s.primeForTest(seed);
-        // ROLE_GAMES alone (portal-floor role) is DENIED on the admin API (longest match wins)
-        assertThat(s.decide("/games/api/admin/x", "default", List.of("u1"), List.of("ROLE_USER", "ROLE_GAMES")))
-            .as("ROLE_GAMES alone must NOT reach the games admin API")
-            .isEqualTo(Decision.DENY);
-        // a plain ADMIN alone is DENIED (the composite is not collapsed to ADMIN)
-        assertThat(s.decide("/games/api/admin/x", "default", List.of("u1"), List.of("ROLE_USER", "ROLE_ADMIN")))
-            .as("plain ROLE_ADMIN must NOT satisfy the games admin composite")
-            .isEqualTo(Decision.DENY);
-        // the materialized composite authority is ALLOWED
-        assertThat(s.decide("/games/api/admin/x", "default", List.of("u1"),
-                List.of("ROLE_USER", "ROLE_GAMES_ADMIN")))
-            .as("ROLE_GAMES_ADMIN must reach the games admin API")
-            .isEqualTo(Decision.ALLOW);
-    }
-
-    @Test
     void canonicalSeed_feGateway_gamesAdminUi_isGamesAdminComposite() {
         // The games namespace admin UI row /games/admin/** -> ROLE_GAMES_ADMIN on
         // the fe tier. Since the shell-mounted games UI (2026-10-28) the fe seed
@@ -1720,10 +1641,8 @@ class GatewayRouteAccessServiceTest {
             new String[] {"/games/api/admin/**", "ROLE_GAMES_ADMIN"},
             new String[] {"/games/api/**",       "ROLE_GAMES"},
             new String[] {"/games/api/**",       "ROLE_ADMIN"},
-            new String[] {"/games/api/**",       "ROLE_MOD"},
             new String[] {"/games/**",           "ROLE_GAMES"},
-            new String[] {"/games/**",           "ROLE_ADMIN"},
-            new String[] {"/games/**",           "ROLE_MOD"});
+            new String[] {"/games/**",           "ROLE_ADMIN"});
 
     @Test
     void feGateway_gamesSurface_memberFloorAndAdminApi_inBothSeeds() {
@@ -1762,11 +1681,16 @@ class GatewayRouteAccessServiceTest {
                 assertThat(s.decide(path, "default", List.of("u1"), List.of("ROLE_USER")))
                     .as("%s: a plain ROLE_USER holds no games-access capability on %s", e.getKey(), path)
                     .isEqualTo(Decision.DENY);
-                for (String role : List.of("ROLE_GAMES", "ROLE_ADMIN", "ROLE_MOD")) {
+                for (String role : List.of("ROLE_GAMES", "ROLE_ADMIN")) {
                     assertThat(s.decide(path, "default", List.of("u1"), List.of("ROLE_USER", role)))
                         .as("%s: %s must reach %s", e.getKey(), role, path)
                         .isEqualTo(Decision.ALLOW);
                 }
+                // a platform mod without ROLE_GAMES no longer reaches the games
+                // screens or member API (the cluster seed dropped the mod pairing)
+                assertThat(s.decide(path, "default", List.of("u1"), List.of("ROLE_USER", "ROLE_MOD")))
+                    .as("%s: ROLE_MOD alone must not reach %s", e.getKey(), path)
+                    .isEqualTo(Decision.DENY);
             }
 
             // Admin API and admin HTML path: composite only, by longest match.
@@ -1801,24 +1725,15 @@ class GatewayRouteAccessServiceTest {
         // Seed-parity guard: the baked floor must carry EXACTLY the games rows the
         // cluster Postgres seed (route-access/initdb/20-schema.sql) defines, so the
         // datastore-unreachable fallback governs the games surface identically:
-        //   be-gateway: /games/api/admin/** -> ROLE_GAMES_ADMIN
-        //               /games/** -> {ROLE_GAMES, ROLE_ADMIN, ROLE_MOD}
+        //   be-gateway: no /games/** or /games/api/admin/** rows (retired)
         //   fe-gateway: /games/admin/** -> ROLE_GAMES_ADMIN, plus (since the
-        //               shell-mounted games UI, 2026-10-28) the same four-row
-        //               shape as be under /games/api/** and /games/** — pinned
+        //               shell-mounted games UI, 2026-10-28) the admin API row and
+        //               the /games/api/** and /games/** floors — pinned
         //               row for row by feGateway_gamesSurface_memberFloorAndAdminApi_inBothSeeds.
-        record Expect(String pattern, String role) {}
         var be = CanonicalSeed.forGateway("hugmesh-be-gateway");
-        for (Expect e : List.of(
-                new Expect("/games/api/admin/**", "ROLE_GAMES_ADMIN"),
-                new Expect("/games/**",           "ROLE_GAMES"),
-                new Expect("/games/**",           "ROLE_ADMIN"),
-                new Expect("/games/**",           "ROLE_MOD"))) {
-            assertThat(be)
-                .as("be games row %s -> %s (allow) must be present in the seed", e.pattern(), e.role())
-                .anyMatch(r -> e.pattern().equals(r.urlPattern())
-                        && e.role().equals(r.role()) && r.allow());
-        }
+        assertThat(be)
+            .as("the be games portal rows are retired in the cluster seed")
+            .noneMatch(r -> "/games/**".equals(r.urlPattern()) || "/games/api/admin/**".equals(r.urlPattern()));
         var fe = CanonicalSeed.forGateway("hugmesh-fe-gateway");
         assertThat(fe)
             .as("fe games admin UI row /games/admin/** -> ROLE_GAMES_ADMIN (allow) must be present")

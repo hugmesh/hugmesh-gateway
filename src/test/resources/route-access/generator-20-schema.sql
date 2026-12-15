@@ -137,6 +137,32 @@ DELETE FROM gateway_route_access
  WHERE gateway = 'hugmesh-fe-gateway'
    AND url_pattern = '/apidocs/**';
 
+-- Retire the games rows an earlier apply seeded. The be-gateway no longer routes the
+-- games portal host, and its /games rows never matched what that host served (/api/**).
+-- A platform mod without ROLE_GAMES no longer reaches the games screens or member API.
+DELETE FROM gateway_route_access
+ WHERE gateway = 'hugmesh-be-gateway'
+   AND url_pattern IN ('/games/api/admin/' || '**', '/games/' || '**');
+DELETE FROM gateway_route_access
+ WHERE gateway = 'hugmesh-fe-gateway'
+   AND url_pattern IN ('/games/api/' || '**', '/games/' || '**')
+   AND role = 'ROLE_MOD';
+
+-- Retire the pki gateway's bare catch-all row an earlier apply seeded (decision
+-- 79 = B, hugmesh-admin-bff-api#57; see the note where the pki rows are seeded
+-- below). The seed INSERT is ON CONFLICT DO NOTHING, so dropping the tuple from
+-- it only changes a FRESH initdb: a local-stack volume (`make stack-up` re-applies
+-- this file through tests/stack/route-access-reconcile.sh) or a cluster DB
+-- re-applied in place would keep the row forever. It is deleted whatever its
+-- role, user or domain scope: the admin API refuses to write a bare double-star
+-- row (decision 61), so no operator-made row can match, and
+-- [route-access-wildcard] in tests/scripts/cluster_manifest_integrity.py allows
+-- no bare row at all. Spelled with || like the retirements above so the seed's
+-- tuple readers never count it as a row.
+DELETE FROM gateway_route_access
+ WHERE gateway = 'hugmesh-pki-gateway'
+   AND url_pattern = '/' || '**';
+
 -- Canonical seed — one allow row per (gateway, url_pattern, role) in the routing
 -- contract. Role semantics (mirroring the hugmesh.games SecurityConfig
 -- casdoorAuthoritiesConverter):
@@ -171,7 +197,19 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   ('hugmesh-pki-gateway', '/api/auth/**',          'ROLE_USER',      true),  -- public-floor
   ('hugmesh-pki-gateway', '/login/**',             'PUBLIC', true),  -- public
   ('hugmesh-pki-gateway', '/.well-known/**',       'PUBLIC', true),  -- public (OIDC/jwks)
-  ('hugmesh-pki-gateway', '/**',                   'ROLE_SUPERADMIN', true),  -- headscale control-plane (scale.) catch-all -> SUPERADMIN-only; the 3 specific rows above win by most-specific match (bug #15)
+  -- NO bare catch-all row for the pki gateway (decision 79 = B,
+  -- hugmesh-admin-bff-api#57, 2026-09-23; gateway half landed in
+  -- hugmesh-gateway#40, f0faca1). The headscale control plane (the `headscale`
+  -- route in apps/20-gateway-pki.yaml, Host=scale.<domain> with NO Path
+  -- predicate) used to be floored here by a bare double-star -> ROLE_SUPERADMIN
+  -- row (bug #15). That row could not stop a same-brand ROLE_ADMIN or
+  -- ROLE_GAME-MASTER (GatewayRouteAccessFilter forwards both in their own domain
+  -- before any row is read), and the admin API can never recreate it (decision
+  -- 61). The gateway SecurityConfig now requires ROLE_SUPERADMIN for EVERY
+  -- request on the headscale route Host, ahead of PUBLIC_PATHS, so no row is
+  -- needed here. Mirrors CanonicalSeed.pki() and compose/route-access-seed.sql in
+  -- hugmesh-gateway. tests/scripts/cluster_manifest_integrity.py
+  -- [route-access-wildcard] refuses any bare double-star row, with no exceptions.
 
   -- be-gateway (api./matrix./mastodon.hugmesh.net -> APIs/Matrix/Mastodon)
   -- ROLE_MOD moderation surfaces — MORE SPECIFIC than the ROLE_MASTODON /api/v1/**
@@ -303,28 +341,9 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   ('hugmesh-be-gateway',  '/bff/image-builds/**',      'ROLE_IMAGE_BUILDER', true),  -- mesh-workload builds: image_builder (admins granted it)
   ('hugmesh-be-gateway',  '/bff/superadmin/**',        'ROLE_SUPERADMIN',    true),  -- superadmin infra console (tailnet) — ORPHANED: no /bff route on be
   ('hugmesh-be-gateway',  '/api/admin/**',         'ROLE_ADMIN',     true),  -- hugmesh admin API (NOT ROLE_MOD)
-  -- hugmesh-games NAMESPACE admin (games BFF /api/admin/** surface, namespaced
-  -- under /games/** so it does NOT collide with the platform /api/admin/** row
-  -- above). The requirement is games + (admin|mod): nobody reaches this surface
-  -- unless they hold ROLE_GAMES AND (ROLE_ADMIN OR ROLE_MOD). That AND is
-  -- materialized in Casdoor as the DERIVED role ROLE_GAMES_ADMIN (membership =
-  -- ROLE_GAMES intersect (ROLE_ADMIN union ROLE_MOD), reconciled by games-admin-sync
-  -- — see manifests/casdoor/init-data-configmap.yaml). This is the SINGLE allow
-  -- row for the surface and keys on ROLE_GAMES_ADMIN ONLY — NOT ROLE_GAMES,
-  -- ROLE_ADMIN, or ROLE_MOD individually — so the gateway's OR-of-allow-rows table
-  -- still yields the AND, and any single role is default-deny. More specific than
-  -- the /api/** ROLE_USER floor, so it wins the most-specific match.
-  ('hugmesh-be-gateway',  '/games/api/admin/**',   'ROLE_GAMES_ADMIN', true),  -- games namespace admin API (games + (admin|mod) ONLY)
-  -- ── OPTIONAL slug `games` — games portal floor on the games.<GAMES_DOMAIN> host ──
-  -- The games BFF/portal surface under /games/** (games members reach the portal;
-  -- the more-specific /games/api/admin/** row above wins for the admin API). Keyed
-  -- on the network-wide ROLE_GAMES access role; a games BAN is role removal ->
-  -- governed-but-ungranted -> DENY. ADMIN/MOD paired so they keep reaching it.
-  -- ⚠ gate_optional_services REMOVES these rows + the games host route when the
-  -- games slug is deselected (see optional-services.yaml games.routeAccessRows).
-  ('hugmesh-be-gateway',  '/games/**',             'ROLE_GAMES',     true),  -- games portal floor (games-access)
-  ('hugmesh-be-gateway',  '/games/**',             'ROLE_ADMIN',     true),  -- (admins superset)
-  ('hugmesh-be-gateway',  '/games/**',             'ROLE_MOD',       true),  -- (mods superset)
+  -- The games portal host (games.<GAMES_DOMAIN>) has no rows here: it is served by its
+  -- own Ingress, not by this gateway (manifests/games-portal/ingress.yaml says why).
+  -- The games-namespace admin AND-gate lives on the fe rows below.
   -- ── GAMES APP-STORE (games-services control plane) — admin-bff surfaces ──────────
   -- The per-domain FOSS game-server app-store control plane (catalog + offers +
   -- instances) lives in the admin-bff under /bff/superadmin/games-services/** (global
@@ -538,6 +557,20 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- gateway SecurityConfig FE_SHELL_PUBLIC_GET_PATHS `/login/**`. Pairs with the
   -- `/bff/login` PUBLIC row below.
   ('hugmesh-fe-gateway',  '/login/**',             'PUBLIC',         true),
+  -- MATRIX SSO for a person's OWN Matrix app (m.login.sso): a browser hop of the app's sign-in. The right to connect an
+  -- own client (ROLE_MATRIX_EXTERNAL_CLIENT, or mod/admin) is checked in ONE place, user-bff's authorize endpoint, which
+  -- is the only thing that can hand the homeserver a login; so these hops are PUBLIC (a signed-in browser must not be
+  -- bounced to /home by the broad /_matrix/** ROLE_MATRIX rows, and an anonymous one must reach user-bff's readable
+  -- "sign in to the site first" page). Every versioned redirect spelling is listed: PathPattern has no mid-pattern **.
+  ('hugmesh-fe-gateway',  '/oauth/matrix/authorize',                                    'PUBLIC', true),
+  -- ASSISTANT SSO (the chat web app, Open WebUI): the app's browser hop to user-bff's authorize endpoint, which checks the
+  -- site session itself and answers an anonymous browser with a readable "sign in to the site first" page. PUBLIC for the
+  -- same reason as the Matrix hop above: without it a signed-in browser is bounced to /home?denied=... and never gets a code.
+  ('hugmesh-fe-gateway',  '/oauth/assistant/authorize',                                 'PUBLIC', true),
+  ('hugmesh-fe-gateway',  '/_matrix/client/v3/login/sso/**',                          'PUBLIC', true),
+  ('hugmesh-fe-gateway',  '/_matrix/client/r0/login/sso/**',                          'PUBLIC', true),
+  ('hugmesh-fe-gateway',  '/_matrix/client/unstable/login/sso/**',                    'PUBLIC', true),
+  ('hugmesh-fe-gateway',  '/_matrix/client/unstable/org.matrix.msc2858/login/sso/**', 'PUBLIC', true),
   ('hugmesh-fe-gateway',  '/admin/**',             'ROLE_ADMIN',     true),
   -- Moderation micro-frontend UI (hugmesh-mod-ui at /mod/**). ROLE_MOD floor;
   -- ROLE_ADMIN paired so admins (a superset that the converter does NOT
@@ -575,31 +608,46 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- The `games` native-federation remote (hugmesh-games/games-ui) is mounted by
   -- the host shell at /games (member catalog + play) and /games/admin (admin
   -- surfaces), and talks ONLY to the games BFF through the fe-gateway route
-  -- games-bff (Path=/games/api/**, StripPrefix=1). Three rows, longest pattern
-  -- wins, PAIRED SUPERSETS exactly like the be-gateway /games/** trio above:
+  -- games-bff (Path=/games/api/**, StripPrefix=1). Three patterns, longest wins:
   --   /games/api/admin/** -> ROLE_GAMES_ADMIN only (the derived composite — the
   --                          admin API is games AND (admin|mod), same AND as the
-  --                          /games/admin/** HTML row above and the be-gateway
-  --                          /games/api/admin/** row);
-  --   /games/api/**       -> ROLE_GAMES floor + ROLE_ADMIN/ROLE_MOD supersets
+  --                          /games/admin/** HTML row above). Nobody reaches it
+  --                          unless they hold ROLE_GAMES AND (ROLE_ADMIN OR
+  --                          ROLE_MOD); that AND is materialized in Casdoor as
+  --                          ROLE_GAMES_ADMIN by games-admin-sync, so the
+  --                          OR-of-allow-rows table still yields it;
+  --   /games/api/**       -> ROLE_GAMES floor + ROLE_ADMIN superset
   --                          (the member API: catalog, launch, launches);
-  --   /games/**           -> ROLE_GAMES floor + ROLE_ADMIN/ROLE_MOD supersets
+  --   /games/**           -> ROLE_GAMES floor + ROLE_ADMIN superset
   --                          (remoteEntry.json + chunks + the member HTML path).
+  -- ROLE_MOD is deliberately NOT a superset here: a platform mod without ROLE_GAMES is
+  -- not a games user. It matches the host shell's gamesGuard (games|admin|superadmin),
+  -- and a mod who plays holds ROLE_GAMES like anyone else.
   -- The remote's bundle bytes live under /games/, never under /games/admin/, so
   -- the pre-existing /games/admin/** row keeps gating ONLY the admin HTML path —
   -- a ROLE_GAMES member loads the remote, and the host shell's gamesAdminGuard +
   -- this table's /games/api/admin/** row keep the admin screens and API closed.
-  -- Identical rows live in hugmesh-gateway CanonicalSeed.java fe() and
-  -- hugmesh-gateway compose/route-access-seed.sql (the three sources must stay
-  -- identical). ⚠ gate_optional_services REMOVES these rows when the games slug
+  -- hugmesh-gateway CanonicalSeed.java fe() and compose/route-access-seed.sql mirror
+  -- these rows and must follow this seed. ⚠ gate_optional_services REMOVES these rows when the games slug
   -- is deselected (optional-services.yaml games.routeAccessRows).
   ('hugmesh-fe-gateway',  '/games/api/admin/**',   'ROLE_GAMES_ADMIN', true),  -- games BFF admin API via the browser door (games + (admin|mod) ONLY)
   ('hugmesh-fe-gateway',  '/games/api/**',         'ROLE_GAMES',     true),  -- games BFF member API floor (games-access)
   ('hugmesh-fe-gateway',  '/games/api/**',         'ROLE_ADMIN',     true),  -- (admins superset)
-  ('hugmesh-fe-gateway',  '/games/api/**',         'ROLE_MOD',       true),  -- (mods superset)
   ('hugmesh-fe-gateway',  '/games/**',             'ROLE_GAMES',     true),  -- games remote + member screens floor (games-access)
   ('hugmesh-fe-gateway',  '/games/**',             'ROLE_ADMIN',     true),  -- (admins superset)
-  ('hugmesh-fe-gateway',  '/games/**',             'ROLE_MOD',       true),  -- (mods superset)
+  -- RPG and visual-novel makers (publisher tools): the editor apps and their side-service APIs.
+  ('hugmesh-fe-gateway',  '/games-rpg-maker/**',          'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',  '/games-rpg-maker/**',          'ROLE_GAMES_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/games-rpg-maker/**',          'ROLE_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/games-vn-maker/**',           'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',  '/games-vn-maker/**',           'ROLE_GAMES_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/games-vn-maker/**',           'ROLE_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/api/rpg/**',            'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',  '/api/rpg/**',            'ROLE_GAMES_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/api/rpg/**',            'ROLE_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/api/vn/**',             'ROLE_GAMES_PUBLISHER', true),
+  ('hugmesh-fe-gateway',  '/api/vn/**',             'ROLE_GAMES_ADMIN', true),
+  ('hugmesh-fe-gateway',  '/api/vn/**',             'ROLE_ADMIN', true),
   -- GAMES APP-STORE operator UI (the admin-ui federated remote at /admin/games-services,
   -- PR8). Keyed on the DERIVED ROLE_GAMES_SERVICES_ADMIN ONLY (= ROLE_GAMES_SERVICES ∩
   -- (ROLE_ADMIN ∪ ROLE_MOD)), so a single role is default-deny — the one allow row
@@ -653,6 +701,22 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- tests/stack/gateway-routes/fe/application-routes.yml predicate list).
   ('hugmesh-fe-gateway',  '/bff/password-reset/request', 'PUBLIC',   true),  -- forgot-password: request a mailed code (UNAUTHENTICATED)
   ('hugmesh-fe-gateway',  '/bff/password-reset/confirm', 'PUBLIC',   true),  -- forgot-password: redeem the code (UNAUTHENTICATED)
+  -- SIGN-IN OPTIONS (UNAUTHENTICATED). user-bff's GET /bff/login-options
+  -- (hugmesh-user-bff-api#87) lists the providers the login page offers; the visitor
+  -- has no session yet, the same chicken-and-egg as /bff/login. EXACT path, and the
+  -- same three layers must agree: the fe ROUTE, this row, and hugmesh-gateway
+  -- SecurityConfig.PUBLIC_PATHS.
+  ('hugmesh-fe-gateway',  '/bff/login-options',    'PUBLIC',         true),  -- login page: enabled sign-in providers (UNAUTHENTICATED)
+  -- GOOGLE / DISCORD SIGN-IN HAND-OFF (UNAUTHENTICATED, hugmesh-generator#1107). user-bff's
+  -- OAuthController: the provider list, the redirect out, and the provider's return.
+  -- EXACT paths for the two providers user-bff knows, NOT '/bff/oauth/**', so nothing
+  -- added under the prefix later inherits anonymity. user-bff 404s a provider that is
+  -- not configured, so a mesh with none configured stays dark.
+  ('hugmesh-fe-gateway',  '/bff/oauth/providers',        'PUBLIC',   true),  -- configured providers (UNAUTHENTICATED)
+  ('hugmesh-fe-gateway',  '/bff/oauth/google/start',     'PUBLIC',   true),  -- redirect to Google (UNAUTHENTICATED)
+  ('hugmesh-fe-gateway',  '/bff/oauth/google/callback',  'PUBLIC',   true),  -- Google's return; mints bff_ (UNAUTHENTICATED)
+  ('hugmesh-fe-gateway',  '/bff/oauth/discord/start',    'PUBLIC',   true),  -- redirect to Discord (UNAUTHENTICATED)
+  ('hugmesh-fe-gateway',  '/bff/oauth/discord/callback', 'PUBLIC',   true),  -- Discord's return; mints bff_ (UNAUTHENTICATED)
   ('hugmesh-fe-gateway',  '/bff/register/**',      'ROLE_USER',      true),
   ('hugmesh-fe-gateway',  '/bff/provision/**',     'ROLE_USER',      true),
   ('hugmesh-fe-gateway',  '/bff/me/**',            'ROLE_USER',      true),
@@ -908,6 +972,9 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   ('hugmesh-fe-gateway',  '/bff/admin/phone-fleet/**', 'ROLE_FLEET_ADMIN', true),  -- fleet-owner phone console (non-superadmin; owner+domain wall + entitlement in admin-bff)
   ('hugmesh-fe-gateway',  '/bff/admin/phone-fleet/**', 'ROLE_ADMIN',       true),  -- (admins superset — longer pattern wins, so pair explicitly)
   ('hugmesh-fe-gateway',  '/bff/admin/phone-fleet/**', 'ROLE_SUPERADMIN',  true),  -- (superadmins superset — longer pattern wins, so pair explicitly)
+  ('hugmesh-fe-gateway',  '/bff/admin/members/**', 'ROLE_MOD',        true),  -- add-member: moderators may create plain members (admin-bff limits the roles each caller may grant)
+  ('hugmesh-fe-gateway',  '/bff/admin/members/**', 'ROLE_ADMIN',      true),
+  ('hugmesh-fe-gateway',  '/bff/admin/members/**', 'ROLE_SUPERADMIN', true),
   ('hugmesh-fe-gateway',  '/bff/admin/**',         'ROLE_ADMIN',     true),
   -- ── SUPERADMIN PLATFORM CONSOLE at the PUBLIC BROWSER DOOR (#244, ACCEPT) ──
   -- ⚠ #244 PREMISE CORRECTED — and unlike #329's, this correction HOLDS, which is
