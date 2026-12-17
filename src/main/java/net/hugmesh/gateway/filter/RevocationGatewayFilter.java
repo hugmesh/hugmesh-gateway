@@ -102,7 +102,7 @@ public class RevocationGatewayFilter implements WebFilter, Ordered {
                 }
                 if (auth.getPrincipal() instanceof Jwt jwt) {
                     String casdoorId = Roles.casdoorIdOf(jwt);
-                    if (casdoorId != null && revocations.isRevokedFor("subject:" + casdoorId, jwt.getIssuedAt())) {
+                    if (casdoorId != null && revocations.isRevoked("subject:" + casdoorId)) {
                         return reject(exchange, "subject:" + casdoorId);
                     }
                     // Defense-in-depth: ALSO check the bare-username-keyed form. Admin-bff's
@@ -117,7 +117,7 @@ public class RevocationGatewayFilter implements WebFilter, Ordered {
                     // re-checking the identical string already checked above.
                     String username = Roles.usernameOf(jwt);
                     if (username != null && !username.isBlank() && !username.equals(casdoorId)
-                            && revocations.isRevokedFor("subject:" + username, jwt.getIssuedAt())) {
+                            && revocations.isRevoked("subject:" + username)) {
                         return reject(exchange, "subject:" + username);
                     }
                 }
