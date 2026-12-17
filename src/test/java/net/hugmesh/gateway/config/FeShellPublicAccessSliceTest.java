@@ -30,8 +30,9 @@ import java.util.List;
  *   <li><b>CONTROL DENY (fe tier)</b> — {@code /bff/user/**} (and the
  *       non-public federation manifest) still 401 anonymous on the SAME fe
  *       instance — the permits are scoped, not a floor removal;</li>
- *   <li><b>METHOD DENY (fe tier)</b> — a non-GET to a shell path still 401s
- *       (the permits are GET-only);</li>
+ *   <li><b>METHOD DENY (fe tier)</b> — a POST/PUT/DELETE/PATCH to a shell path
+ *       still 401s (the permits are GET and HEAD only; HEAD answers like GET,
+ *       gateway#41);</li>
  *   <li><b>TIER DENY (pki/be/unknown)</b> — the SAME anonymous {@code GET /}
  *       stays 401 on the pki and be tiers and on a blank instance name
  *       (fail-closed: the pki tier fronts the headscale control plane with a
@@ -193,6 +194,50 @@ class FeShellPublicAccessSliceTest extends SecuritySliceSupport {
         clientFor("hugmesh-fe-gateway")
                 .post().uri("/login").exchange()
                 .expectStatus().isUnauthorized();
+    }
+
+    // ── HEAD PARITY (gateway#41) — HEAD answers like GET on the shell floor ──
+
+    @Test
+    void anonymous_headAllowedOn_feShellPaths_onFeGateway() {
+        // RFC 9110 §9.3.2: HEAD gets the same answer as GET. Before gateway#41,
+        // HEAD fell to authenticated() and curl -I / uptime checks saw a 401
+        // where a browser got the page.
+        WebTestClient fe = clientFor("hugmesh-fe-gateway");
+        for (String path : FE_SHELL_PATHS) {
+            fe.head().uri(path).exchange()
+                    .expectStatus().value(s -> assertNot401Nor403(path, s));
+        }
+    }
+
+    @Test
+    void anonymous_headStillDenied_offTheShellFloor_onFeGateway() {
+        // HEAD parity is scoped to the same paths as GET: a gated path and the
+        // navigation-only pages keep their 401 (HEAD is never a page load).
+        WebTestClient fe = clientFor("hugmesh-fe-gateway");
+        for (String path : List.of("/bff/user/profile", "/api/federation/manifest", "/home", "/about")) {
+            fe.head().uri(path).exchange().expectStatus().isUnauthorized();
+        }
+    }
+
+    @Test
+    void anonymous_unsafeMethodsStillDenied_onFeShellPath() {
+        // Only the safe read methods are opened: PUT/DELETE/PATCH stay 401.
+        WebTestClient fe = clientFor("hugmesh-fe-gateway");
+        fe.put().uri("/").exchange().expectStatus().isUnauthorized();
+        fe.delete().uri("/index.html").exchange().expectStatus().isUnauthorized();
+        fe.patch().uri("/login").exchange().expectStatus().isUnauthorized();
+    }
+
+    @Test
+    void anonymous_headDeniedOn_shellPaths_offTheFeTier() {
+        // Tier scoping holds for HEAD exactly as for GET.
+        for (String name : List.of("hugmesh-pki-gateway", "hugmesh-be-gateway", "")) {
+            WebTestClient c = clientFor(name);
+            for (String path : List.of("/", "/index.html", "/assets/logo.svg")) {
+                c.head().uri(path).exchange().expectStatus().isUnauthorized();
+            }
+        }
     }
 
     // ── TIER DENY — pki/be/unknown instances never open the shell ─────────────
