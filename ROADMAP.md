@@ -327,14 +327,14 @@ here.
   (`DeviceTerminalStepUpGate`, `BackingServiceStepUpGate`, changelog
   `150-mfa-substrate.xml`). Whether the original 9-PR plan is complete was not
   checked. Custom login stays.
-- 🔭 **Workload Console gating.** The admin-bff side is on its `main`: the
-  `workload/` package and changelog `110-workload-console-grants.xml`. The gateway
-  may need new route-access rows or authority gates for the federated
-  pod-manage / log / exec surfaces. The plan: superadmin cross-cluster; admins
-  default-blind, then superadmin-granted read-only for their own domain
-  (status-only / 24h / log-opt-in; dangerous tiers default-off). This repo has no
-  workload-specific row. Whether the existing `/bff/admin/**` and `/bff/superadmin/**`
-  floors already cover it was not checked.
+- ✅ **Workload Console gating: shipped, pinned (#46).** admin-bff (its
+  `workload/` package and changelog `110-workload-console-grants.xml`) serves the
+  console at `/bff/admin/workloads` and `/bff/superadmin/workloads` and enforces the
+  default-blind own-domain grants itself. The existing `/bff/admin/**` and
+  `/bff/superadmin/**` floors cover every workload path at this door, and
+  `GatewayRouteAccessServiceTest` pins pods, logs, exec and events on both prefixes,
+  so deleting either floor row turns it red. Decision: no workload-specific or
+  exec-only row, because it could only repeat ROLE_ADMIN.
 - 🔭 **Tailnet superadmin-gateway posture.** A tailnet-only instance,
   `hugmesh-superadmin-gateway`, is already defined in the cluster chart
   (`hugmesh-generator`, `specs/cluster/apps/22-gateway-superadmin.yaml`): internal
