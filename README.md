@@ -774,14 +774,18 @@ Future work that **extends this gateway** but is **not on `main`**. (State conve
   strip, and not at the route-access decision, because anonymous requests (the ones the
   consumer scopes) short-circuit long before that decision. Flipping it changes no
   authorization decision here; `route_access` stays the enforcement surface.
-- 🔭 **Workload Console gating** (the admin-bff side is on its `main`: the `workload/`
-  package and changelog `110-workload-console-grants.xml`). The federated
-  pod-manage/log/exec admin-ui surfaces may need new gateway route-access rows or
-  authority gates: superadmin cross-cluster; admins default-blind, then
-  superadmin-granted read-only for their own domain (status-only / 24h / log-opt-in
-  grants; dangerous tiers default-off). This repo has no workload-specific row. Whether
-  the existing `/bff/admin/**` and `/bff/superadmin/**` floors already cover it was not
-  checked.
+- ✅ **Workload Console gating: shipped, pinned (#46).** admin-bff serves the
+  Workload Console at `/bff/admin/workloads` and `/bff/superadmin/workloads` (its
+  `workload/` package and changelog `110-workload-console-grants.xml`) and enforces the
+  default-blind own-domain grants itself. At this door the existing `/bff/admin/**`
+  (ROLE_ADMIN) and `/bff/superadmin/**` (ROLE_SUPERADMIN) floors cover every workload
+  path. `GatewayRouteAccessServiceTest.canonicalSeed_feGateway_workloadConsolePaths_areGovernedByTheBakedAdminAndSuperadminRows`
+  pins pods, logs, exec and events on both prefixes: anonymous, ROLE_USER and the
+  fleet capability are denied, ROLE_ADMIN is forwarded on the admin path only, and
+  ROLE_SUPERADMIN on the superadmin path. Deleting either floor row turns it red
+  (`decide()` answers NO_RULE). Decision: no workload-specific or exec-only row, because
+  such a row could only repeat ROLE_ADMIN; the per-domain grants live in admin-bff's
+  database, which this layer cannot see.
 - 🔭 **Tailnet superadmin-gateway posture.** A tailnet-only instance,
   `hugmesh-superadmin-gateway`, is already defined in the cluster chart
   (`hugmesh-generator`, `specs/cluster/apps/22-gateway-superadmin.yaml`): internal
