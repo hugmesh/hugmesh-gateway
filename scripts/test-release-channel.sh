@@ -398,7 +398,7 @@ run_step() {
   : >"$reg/calls"
   step_rc=0
   step_out="$(cd "$work/clone" && env PATH="$work/bin:$PATH" VERSION="$version" KIND=release \
-    GITHUB_REF="$ref" GITHUB_REF_NAME="${ref##*/}" GITHUB_SHA="$sha" SHA12="${sha:0:12}" GITHUB_REPOSITORY=hugmesh/test \
+    GITHUB_REF="$ref" GITHUB_REF_NAME="${ref##*/}" GITHUB_SHA="$sha" GITHUB_REPOSITORY=hugmesh/test \
     IMAGE_NAME="$image" GITHUB_OUTPUT="$work/gho" MOVE_LATEST=true IMAGE_TAGS="$image:latest" \
     COMMONS_VERSION=2.2.0 "$@" \
     bash --noprofile --norc -e "$file" 2>&1)" || step_rc=$?
@@ -510,7 +510,9 @@ expect_exists "overwrite guard: an unpublished beta continues under bash -e" 0 "
 printf 'published' >"$reg/manifests/0.3.2"
 run_step "$work/exists.sh" 0.3.2 refs/tags/v0.3.2 "$r32" GITHUB_EVENT_NAME=push
 expect_exists "overwrite guard: a published stable is refused (next patch on release/X.Y)" 1 \
-  "$image:0.3.2 is already published from a different build. A published version is never overwritten: cut the next patch release from release/0.3"
+  "$image:0.3.2 is already published. A published version is never overwritten: cut the next patch release from release/0.3"
+run_step "$work/exists.sh" 0.3.2 refs/tags/v0.3.2 "$r32" GITHUB_EVENT_NAME=workflow_dispatch
+expect_exists "overwrite guard: a manual re-run of a published version builds nothing" 0 "is already published" true
 rm "$reg/manifests/0.3.2"
 printf 'published' >"$reg/manifests/0.5.0-beta.1"
 run_step "$work/exists.sh" 0.5.0-beta.1 refs/tags/v0.5.0-beta.1 "$m6" GITHUB_EVENT_NAME=push
@@ -550,47 +552,6 @@ case "$step_rc:$step_out" in
   1:*"could not read $image:latest"*) ok "digest check fails when a tag cannot be read" ;;
   *) bad "digest check on a missing tag: rc=$step_rc: $step_out" ;;
 esac
-
-# --- a re-run on a published version repairs it, and nothing else passes -------
-# The overwrite guard, run from release.yml. A re-run of a run whose signing failed
-# finds :X.Y.Z already published from this commit: it must skip the push and hand
-# that digest on for signing, never move the tag, and refuse any other published tag.
-step_body "Refuse to overwrite a published version" "$work/exists.sh"
-rm -f "$reg/manifests/0.4.1" "$reg/manifests/sha-$(s12 "$r41")"
-run_step "$work/exists.sh" 0.4.1 refs/tags/v0.4.1 "$r41" SHA12="$(s12 "$r41")"
-if [ "$step_rc" = 0 ] && grep -Fx "skip=false" "$work/gho" >/dev/null; then
-  ok "overwrite guard: an unpublished version goes on to the push"
-else
-  bad "overwrite guard on a new version: rc=$step_rc: $step_out"
-fi
-printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","n":1}' >"$reg/manifests/0.4.1"
-cp "$reg/manifests/0.4.1" "$reg/manifests/sha-$(s12 "$r41")"
-want="sha256:$(sha256sum "$reg/manifests/0.4.1" | cut -d' ' -f1)"
-run_step "$work/exists.sh" 0.4.1 refs/tags/v0.4.1 "$r41" SHA12="$(s12 "$r41")"
-if [ "$step_rc" = 0 ] && grep -Fx "skip=true" "$work/gho" >/dev/null && grep -Fx "digest=$want" "$work/gho" >/dev/null; then
-  ok "overwrite guard: a version published from this commit is skipped and its digest handed on"
-else
-  bad "overwrite guard on a same-commit re-run: rc=$step_rc: $step_out / $(cat "$work/gho")"
-fi
-run_step "$work/exists.sh" 0.4.1 refs/tags/v0.4.1 "$r41" SHA12="$(s12 "$r41")" GITHUB_EVENT_NAME=workflow_dispatch
-if [ "$step_rc" = 0 ] && grep -Fx "digest=$want" "$work/gho" >/dev/null; then
-  ok "overwrite guard: a dispatch on the tag is handled the same way (it signs, it does not skip signing)"
-else
-  bad "overwrite guard on a dispatch: rc=$step_rc: $step_out / $(cat "$work/gho")"
-fi
-printf 'a different build' >"$reg/manifests/sha-$(s12 "$r41")"
-run_step "$work/exists.sh" 0.4.1 refs/tags/v0.4.1 "$r41" SHA12="$(s12 "$r41")"
-case "$step_rc:$step_out" in
-  1:*"already published from a different build"*) ok "overwrite guard: a published version from another build is refused" ;;
-  *) bad "overwrite guard on a different build: rc=$step_rc: $step_out" ;;
-esac
-rm "$reg/manifests/sha-$(s12 "$r41")"
-run_step "$work/exists.sh" 0.4.1 refs/tags/v0.4.1 "$r41" SHA12="$(s12 "$r41")"
-case "$step_rc:$step_out" in
-  1:*"already published from a different build"*) ok "overwrite guard: a published version with no :sha tag for this commit is refused" ;;
-  *) bad "overwrite guard with no :sha tag: rc=$step_rc: $step_out" ;;
-esac
-rm -f "$reg/manifests/0.4.1"
 
 # --- the workflow's signref guard agrees with the computed tags ---------------
 # Extract the python of the "signref" step from release.yml and run it.
@@ -636,31 +597,6 @@ expect_signref "empty VERSION with :latest is refused" 1 "" true "0.4.1 latest s
 expect_signref "pushed tags differing from the computed tags are refused" 1 0.4.1 true \
   "0.4.1 0.4 latest sha-abc" "0.4.1 sha-abc"
 
-signref_skip() { # signref_skip VERSION MOVE_LATEST "computed tags" DIGEST -> rc
-  local expected t
-  expected=""
-  for t in $3; do expected="$expected$image:$t"$'\n'; done
-  : >"$work/gho"
-  VERSION="$1" MOVE_LATEST="$2" EXPECTED_TAGS="$expected" GITHUB_OUTPUT="$work/gho" \
-    SKIP=true PUBLISHED_DIGEST="$4" IMAGE_NAME="$image" METADATA="" DIGEST="" \
-    python3 "$work/signref.py" >/dev/null 2>&1
-}
-good_digest="sha256:$(printf '%064d' 7)"
-rc=0; signref_skip 0.4.1 true "0.4.1 0.4 latest sha-abc" "$good_digest" || rc=$?
-if [ "$rc" = 0 ] && grep -Fx "digest=$good_digest" "$work/gho" >/dev/null && grep -Fx "repo=$image" "$work/gho" >/dev/null; then
-  ok "signref: a skipped push signs the published digest under the computed tags"
-else
-  bad "signref on a skipped push: rc=$rc: $(cat "$work/gho")"
-fi
-rc=0; signref_skip 0.4.1 true "0.4.1 0.4 latest sha-abc" "" || rc=$?
-if [ "$rc" != 0 ]; then ok "signref: a skipped push with no digest is refused"; else bad "signref accepted an empty published digest"; fi
-rc=0; signref_skip 0.4.1 true "0.4.1 0.4 latest sha-abc" "sha256:xyz" || rc=$?
-if [ "$rc" != 0 ]; then ok "signref: a skipped push with a malformed digest is refused"; else bad "signref accepted a malformed digest"; fi
-rc=0; signref_skip 0.5.0-beta.1 false "0.5.0-beta.1 latest sha-abc" "$good_digest" || rc=$?
-if [ "$rc" != 0 ]; then ok "signref: a skipped push cannot sign a beta under latest"; else bad "signref let a beta take latest on a skipped push"; fi
-rc=0; signref_skip 0.4.1 true "" "$good_digest" || rc=$?
-if [ "$rc" != 0 ]; then ok "signref: a skipped push with no computed tags signs nothing"; else bad "signref signed with no computed tags"; fi
-
 # --- wiring: release.yml uses the script and keeps the guards -----------------
 has() { # has NAME FIXED-STRING: the workflow contains the string
   if grep -F -e "$2" "$workflow" >/dev/null; then ok "workflow: $1"; else bad "workflow: $1 (missing: $2)"; fi
@@ -688,12 +624,6 @@ has "overwrite guard inspects the immutable :X.Y.Z" 'ref="$IMAGE_NAME:$VERSION"'
 has "overwrite guard fails closed on an unknown error" 'could not tell whether $ref exists'
 has "signref keeps the :latest literal" 'if "latest" in tags and ("-" in (os.environ.get("VERSION") or "-")'
 has "signref compares pushed and computed tags" 'EXPECTED_TAGS: ${{ steps.meta.outputs.tags }}'
-has "signref also runs when the push was skipped" "if: steps.build.outcome == 'success' || steps.exists.outputs.skip == 'true'"
-has "signref gets the published digest from the overwrite guard" 'PUBLISHED_DIGEST: ${{ steps.exists.outputs.digest }}'
-has "the overwrite guard hands on the digest it measured" 'echo "digest=sha256:$published" >> "$GITHUB_OUTPUT"'
-lacks "a dispatch on a published tag no longer skips signing" 'it is not rebuilt or overwritten'
-lacks "no job continues on error" "continue-on-error"
-lacks "no job runs after a failure" "always()"
 has "every pushed tag is checked against the signed digest" "Check every pushed tag resolves to the signed digest"
 has "beta GitHub release is a prerelease, never Latest" "*-*) args+=(--prerelease --latest=false) ;;"
 has "newest stable GitHub release is marked Latest" "args+=(--latest)"
@@ -721,8 +651,6 @@ checks = {
     "the image is built before the tags are decided": pre < meta,
     "the tags are decided in the step right before the push":
         meta < push and not any(l.strip().startswith("- name:") for l in lines[meta + 1:push]),
-    "the tags are computed even when the push is skipped (no if: on the step)":
-        lines[meta + 1].strip() == "id: meta" and not lines[meta + 2].strip().startswith("if:"),
     "the first build pushes nothing": "push: false" in [l.strip() for l in lines[pre:meta]],
     "the image job checks out with full history": full_history(image),
     "github-release checks out with full history": full_history(release),

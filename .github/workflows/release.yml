@@ -248,31 +248,17 @@ jobs:
             exit 0
           fi
           ref="$IMAGE_NAME:$VERSION"
-          # The step runs as `bash -e {0}`, and `set -uo pipefail` does not turn -e off: a
-          # bare `out=$(...)` would end the step on the normal "not found" answer of a first
-          # publish, before the rc check below. `|| rc=$?` keeps the failure in rc.
-          rc=0
-          out="$(docker buildx imagetools inspect "$ref" 2>&1)" || rc=$?
-          if [ "$rc" = 0 ]; then
-            # A digest is the sha256 of the manifest's exact bytes, which --raw prints.
-            # Do not use --format '{{.Manifest.Digest}}': buildx answers any format that
-            # starts with {{.Manifest with its full listing, which names the tag.
-            published="$(docker buildx imagetools inspect "$ref" --raw | sha256sum)" || published=""
-            this_commit="$(docker buildx imagetools inspect "${ref%:*}:sha-$SHA12" --raw 2>/dev/null | sha256sum)" || this_commit=""
-            if [ -n "$published" ] && [ "$published" = "$this_commit" ]; then
-              # sha256sum prints "<64 hex>  -"; the digest is sha256:<64 hex>
-              # (the signref step checks that shape before anything signs it).
-              published="${published%% *}"
-              echo "::notice::$ref is already published from this commit as sha256:$published; not pushing it again, signing and checking that digest instead"
+          if out="$(docker buildx imagetools inspect "$ref" 2>&1)"; then
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              echo "::notice::$ref is already published; it is not rebuilt or overwritten"
               echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "digest=sha256:$published" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             case "$VERSION" in
               *-*) next="raise the beta number" ;;
               *) next="cut the next patch release from release/${VERSION%.*}" ;;
             esac
-            echo "::error::$ref is already published from a different build. A published version is never overwritten: $next instead."
+            echo "::error::$ref is already published. A published version is never overwritten: $next instead."
             exit 1
           fi
           case "$out" in
@@ -307,6 +293,7 @@ jobs:
 
       - name: Compute tags and labels
         id: meta
+        if: steps.exists.outputs.skip != 'true'
         run: |
           set -euo pipefail
           # scripts/release-channel.sh decides the tag list here, right before
@@ -377,64 +364,48 @@ jobs:
       # Everything below signs what the step `build` just pushed, by DIGEST, from
       # this GitHub-hosted job: a cosign keyless signature (Sigstore, GitHub OIDC),
       # a SLSA build-provenance attestation and an SPDX SBOM attestation, both
-      # pushed next to the image. A run that skipped the push (the version is
-      # already published from this commit) signs that published digest instead, so
-      # "Re-run failed jobs" after a signing failure repairs the release.
+      # pushed next to the image. A run that skipped the build (existing release
+      # tag) skips all of it.
       - name: Resolve the pushed image name and digest
         id: signref
-        if: steps.build.outcome == 'success' || steps.exists.outputs.skip == 'true'
+        if: steps.build.outcome == 'success'
         env:
           METADATA: ${{ steps.build.outputs.metadata }}
           DIGEST: ${{ steps.build.outputs.digest }}
-          SKIP: ${{ steps.exists.outputs.skip }}
-          PUBLISHED_DIGEST: ${{ steps.exists.outputs.digest }}
           EXPECTED_TAGS: ${{ steps.meta.outputs.tags }}
           MOVE_LATEST: ${{ steps.meta.outputs.move_latest }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
           import json, os, re, sys
+          meta = json.loads(os.environ.get("METADATA") or "{}")
+          digest = os.environ.get("DIGEST", "")
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+              sys.exit(f"::error::build step gave no usable digest: {digest!r}")
+          names = [n.strip() for n in meta.get("image.name", "").split(",") if n.strip()]
+          repos, tags = set(), []
+          for n in names:
+              head, _, last = n.rpartition("/")
+              if ":" in last:
+                  last, tag = last.split(":", 1)
+                  tags.append(tag)
+              repos.add(f"{head}/{last}")
+          if len(repos) != 1:
+              sys.exit(f"::error::expected one pushed repository, got {sorted(repos)}")
           expected = sorted(t.rpartition(":")[2] for t in os.environ.get("EXPECTED_TAGS", "").split() if t)
-          if not expected:
-              sys.exit("::error::no computed tags; nothing to sign")
-          if os.environ.get("SKIP") == "true":
-              # The push was skipped: :X.Y.Z is already published from this commit.
-              # Sign and check that digest under the tags computed right now.
-              digest = os.environ.get("PUBLISHED_DIGEST", "")
-              if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-                  sys.exit(f"::error::the overwrite guard gave no usable published digest: {digest!r}")
-              repo = os.environ.get("IMAGE_NAME", "")
-              tags = list(expected)
-              what = "re-signing the published"
-          else:
-              meta = json.loads(os.environ.get("METADATA") or "{}")
-              digest = os.environ.get("DIGEST", "")
-              if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-                  sys.exit(f"::error::build step gave no usable digest: {digest!r}")
-              names = [n.strip() for n in meta.get("image.name", "").split(",") if n.strip()]
-              repos, tags = set(), []
-              for n in names:
-                  head, _, last = n.rpartition("/")
-                  if ":" in last:
-                      last, tag = last.split(":", 1)
-                      tags.append(tag)
-                  repos.add(f"{head}/{last}")
-              if len(repos) != 1:
-                  sys.exit(f"::error::expected one pushed repository, got {sorted(repos)}")
-              if sorted(tags) != expected:
-                  sys.exit(f"::error::pushed tags {sorted(tags)} are not the computed tags {expected}")
-              repo = repos.pop()
-              what = "signing"
-          # the latest tag only for a stable version that owns it (MOVE_LATEST from the
+          if sorted(tags) != expected:
+              sys.exit(f"::error::pushed tags {sorted(tags)} are not the computed tags {expected}")
+          # :latest only for a stable version that owns it (MOVE_LATEST from the
           # check right before the push). The "-" fallback makes a missing or EMPTY VERSION fail
           # closed (a job output that was never set arrives as "", not unset).
           if "latest" in tags and ("-" in (os.environ.get("VERSION") or "-") or os.environ.get("MOVE_LATEST") != "true"):
               sys.exit("::error::a tag named latest was pushed; beta images and older-line patches must never be tagged latest")
+          repo = repos.pop()
           if repo != repo.lower() or not repo.startswith("ghcr.io/hugmesh/"):
               sys.exit(f"::error::unexpected image repository {repo!r}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"repo={repo}\ndigest={digest}\n")
-          print(f"{what} {repo}@{digest} (tags: {', '.join(tags)})")
+          print(f"signing {repo}@{digest} (tags: {', '.join(tags)})")
           PY
 
       - name: Install cosign
