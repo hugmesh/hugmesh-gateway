@@ -537,7 +537,7 @@ public class SecurityConfig {
             // redirect target) arrives at the fe front door as GET /login and is
             // proxied to the login-ui remote (fe route `login-ui` Path=/login/**);
             // the anonymous visitor MUST be able to load the document + its hashed
-            // bundles to see the username/password form. GET-only + fe-tier-scoped
+            // bundles to see the username/password form. GET/HEAD-only + fe-tier-scoped
             // (like the rest of this shell floor): the credential SUBMIT is the
             // separate anonymous POST /bff/login in PUBLIC_PATHS, so a non-GET to
             // /login/** stays on the authenticated() floor. Mirrors the route-access
@@ -650,11 +650,18 @@ public class SecurityConfig {
                     }
                     ex.pathMatchers(publicPaths).permitAll();
                     // FE front door ONLY: the anonymous SPA shell + the public
-                    // federation reads, GET-only. Other tiers (pki/be) and other
-                    // methods stay on the authenticated() floor — see
+                    // federation reads, for GET and HEAD. Other tiers (pki/be) and
+                    // every other method stay on the authenticated() floor — see
                     // FE_SHELL_PUBLIC_GET_PATHS for why this is tier-scoped.
+                    // HEAD answers like GET (RFC 9110 §9.3.2): before this, curl -I,
+                    // uptime checks and link unfurlers saw the gateway's own 401
+                    // where a browser got the page (gateway#41, operator answer A).
+                    // HEAD is a safe method and carries no body, so it opens
+                    // nothing GET does not already open.
                     if (feTier) {
                         ex.pathMatchers(org.springframework.http.HttpMethod.GET,
+                                FE_SHELL_PUBLIC_GET_PATHS).permitAll();
+                        ex.pathMatchers(org.springframework.http.HttpMethod.HEAD,
                                 FE_SHELL_PUBLIC_GET_PATHS).permitAll();
                         // ...and the shell's two public pages, for a top-level
                         // document navigation ONLY. Any other request shape for
