@@ -528,9 +528,6 @@ public class SecurityConfig {
             "/*.js",
             "/*.css",
             "/assets/**",
-            // A profile picture by its unguessable serve handle (user-bff PublicAvatarController):
-            // the OIDC `picture` URL that other services and signed-out pages fetch. One segment only.
-            "/bff/user/avatar/public/*",
             "/api/federation/vanity",
             "/api/federation/vanity/**",
             "/api/federation/capabilities",

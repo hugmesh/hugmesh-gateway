@@ -457,7 +457,6 @@ final class CanonicalSeed {
                 r(FE, "/*.js",              "PUBLIC"),
                 r(FE, "/*.css",             "PUBLIC"),
                 r(FE, "/assets/**",         "PUBLIC"),
-                r(FE, "/bff/user/avatar/public/*", "PUBLIC"),
                 // Public federation reads (federation-api permitAll's both at the
                 // app layer; the cluster fe spec's vanity-subdomain route documents
                 // the gateway-side allowance as the deferred missing piece): the
