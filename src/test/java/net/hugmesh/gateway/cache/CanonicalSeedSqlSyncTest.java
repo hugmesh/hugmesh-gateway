@@ -96,6 +96,9 @@ class CanonicalSeedSqlSyncTest {
             new Key(BE, "/oauth/authorize/**", "ROLE_MOD", true),
             new Key(BE, "/oauth/token", "ROLE_MASTODON_EXTERNAL_CLIENT", true),
             new Key(BE, "/oauth/token", "ROLE_MOD", true),
+            // a profile picture by its unguessable handle (user-bff PublicAvatarController); the generator
+            // cluster seed gains the same row in its own change, then this entry is removed on re-vendor
+            new Key(FE, "/bff/user/avatar/public/*", "PUBLIC", true),
             // the fe social shells' platform-role gate (see SQL_ONLY)
             new Key(FE, "/social/matrix/**", "ROLE_MATRIX", true),
             new Key(FE, "/social/matrix/**", "ROLE_MOD", true),

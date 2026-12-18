@@ -186,6 +186,7 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   ('hugmesh-fe-gateway',   '/*.js',                 'PUBLIC',        true),
   ('hugmesh-fe-gateway',   '/*.css',                'PUBLIC',        true),
   ('hugmesh-fe-gateway',   '/assets/**',            'PUBLIC',        true),
+  ('hugmesh-fe-gateway',   '/bff/user/avatar/public/*','PUBLIC',        true),
   -- Public federation reads (federation-api permitAll's both app-side): the
   -- vanity profile resolve and the install-state capabilities projection a
   -- LOGGED-OUT host shell reads. Scoped to the exact public reads (NOT
