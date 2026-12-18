@@ -258,6 +258,15 @@ public class CassandraSchemaMigrations {
             "  content_hash text," +
             "  written_at timestamp" +
             ")");
+
+        // admin-bff#45 (decision 45b, 2026-12-18): the SERVICE principal that wrote a
+        // revocation row (admin-bff's per-brand service application), so a direct
+        // clear of a key admin-bff enforces is SUPERADMIN-only. Null on rows an admin
+        // wrote by hand and on every row written before this migration. Append-only
+        // (earlier entries are frozen); the schema_migrations gate makes the ALTER run
+        // exactly once per environment.
+        MIGRATIONS.put("013-revocations-written-by-column",
+            "ALTER TABLE revocations ADD IF NOT EXISTS written_by text");
     }
 
     private final ReactiveCqlOperations cql;

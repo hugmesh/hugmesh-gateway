@@ -44,7 +44,12 @@ import static org.mockito.Mockito.when;
 final class FakeRevocationsCassandra {
 
     /** One stored row; {@code ttl} null = no TTL on the cells (never expires). */
-    record StoredRow(String reason, Instant revokedAt, Instant expiresAt, String domain, Integer ttl) {}
+    record StoredRow(String reason, Instant revokedAt, Instant expiresAt, String domain, Integer ttl,
+                     String writtenBy) {
+        StoredRow(String reason, Instant revokedAt, Instant expiresAt, String domain, Integer ttl) {
+            this(reason, revokedAt, expiresAt, domain, ttl, null);
+        }
+    }
 
     final Map<String, StoredRow> rows = Collections.synchronizedMap(new HashMap<>());
     /** Every statement in the order received. */
@@ -55,11 +60,11 @@ final class FakeRevocationsCassandra {
     volatile Consumer<String> beforeTtlRead;
 
     private static final Pattern INSERT = Pattern.compile(
-            "INSERT INTO revocations \\(revocation_key, reason, revoked_at, expires_at, domain\\) "
-            + "VALUES \\(\\?, \\?, \\?, \\?, \\?\\)( IF NOT EXISTS)?( USING TTL (\\d+))?");
+            "INSERT INTO revocations \\(revocation_key, reason, revoked_at, expires_at, domain(, written_by)?\\) "
+            + "VALUES \\(\\?, \\?, \\?, \\?, \\?(, \\?)?\\)( IF NOT EXISTS)?( USING TTL (\\d+))?");
     private static final Pattern UPDATE = Pattern.compile(
             "UPDATE revocations USING TTL (\\d+) SET reason = \\?, revoked_at = \\?, expires_at = \\?, "
-            + "domain = \\? WHERE revocation_key = \\?( IF expires_at = \\?)?");
+            + "domain = \\?(, written_by = \\?)? WHERE revocation_key = \\?( IF expires_at = \\?)?");
     private static final Pattern DELETE = Pattern.compile(
             "DELETE FROM revocations WHERE revocation_key = \\?( IF EXISTS)?");
 
@@ -102,11 +107,13 @@ final class FakeRevocationsCassandra {
         Matcher ins = INSERT.matcher(stmt);
         if (ins.matches()) {
             String key = (String) a[0];
-            Integer ttl = ins.group(3) == null ? null : Integer.valueOf(ins.group(3));
-            StoredRow incoming = new StoredRow((String) a[1], (Instant) a[2], (Instant) a[3], (String) a[4], ttl);
+            Integer ttl = ins.group(5) == null ? null : Integer.valueOf(ins.group(5));
+            String writer = ins.group(1) != null ? (String) a[5] : null;
+            StoredRow incoming = new StoredRow((String) a[1], (Instant) a[2], (Instant) a[3], (String) a[4], ttl,
+                    writer);
             synchronized (rows) {
                 StoredRow existing = rows.get(key);
-                if (ins.group(1) != null && existing != null) {
+                if (ins.group(3) != null && existing != null) {
                     Map<String, Object> cols = new HashMap<>();
                     cols.put(RevocationListService.APPLIED, false);
                     cols.put("revocation_key", key);
@@ -114,11 +121,12 @@ final class FakeRevocationsCassandra {
                     cols.put("revoked_at", existing.revokedAt());
                     cols.put("expires_at", existing.expiresAt());
                     cols.put("domain", existing.domain());
+                    cols.put("written_by", existing.writtenBy());
                     return Flux.just(resultRow(cols));
                 }
                 rows.put(key, incoming);
             }
-            return ins.group(1) != null
+            return ins.group(3) != null
                     ? Flux.just(resultRow(Map.of(RevocationListService.APPLIED, true)))
                     : Flux.empty();
         }
@@ -130,7 +138,7 @@ final class FakeRevocationsCassandra {
             cols.put("ttl_left", existing.ttl());
             return Flux.just(resultRow(cols));
         }
-        if (stmt.equals("SELECT revocation_key, reason, domain, revoked_at FROM revocations")) {
+        if (stmt.equals(RevocationListService.SELECT_ALL)) {
             List<Row> out = new ArrayList<>();
             synchronized (rows) {
                 rows.forEach((k, r) -> {
@@ -139,6 +147,7 @@ final class FakeRevocationsCassandra {
                     cols.put("reason", r.reason());
                     cols.put("domain", r.domain());
                     cols.put("revoked_at", r.revokedAt());
+                    cols.put("written_by", r.writtenBy());
                     out.add(resultRow(cols));
                 });
             }
@@ -156,16 +165,18 @@ final class FakeRevocationsCassandra {
         statements.add(stmt);
         Matcher upd = UPDATE.matcher(stmt);
         if (upd.matches()) {
-            String key = (String) a[4];
-            boolean conditional = upd.group(2) != null;
+            boolean withWriter = upd.group(2) != null;
+            int k = withWriter ? 5 : 4;
+            String key = (String) a[k];
+            boolean conditional = upd.group(3) != null;
             // Another writer may get in between this pod's read and its write whatever shape
             // the write has; only a conditional one notices.
             if (beforeUpdate != null) beforeUpdate.accept(key);
             StoredRow incoming = new StoredRow((String) a[0], (Instant) a[1], (Instant) a[2], (String) a[3],
-                    Integer.valueOf(upd.group(1)));
+                    Integer.valueOf(upd.group(1)), withWriter ? (String) a[4] : null);
             synchronized (rows) {
                 StoredRow existing = rows.get(key);
-                if (conditional && (existing == null || !Objects.equals(existing.expiresAt(), a[5]))) {
+                if (conditional && (existing == null || !Objects.equals(existing.expiresAt(), a[k + 1]))) {
                     return Mono.just(false);
                 }
                 rows.put(key, incoming);
@@ -178,10 +189,11 @@ final class FakeRevocationsCassandra {
             return Mono.just(del.group(1) == null || removed != null);
         }
         Matcher ins = INSERT.matcher(stmt);
-        if (ins.matches() && ins.group(1) == null) {
+        if (ins.matches() && ins.group(3) == null) {
             // The pre-fix shape went through execute(): an unconditional upsert.
-            Integer ttl = ins.group(3) == null ? null : Integer.valueOf(ins.group(3));
-            rows.put((String) a[0], new StoredRow((String) a[1], (Instant) a[2], (Instant) a[3], (String) a[4], ttl));
+            Integer ttl = ins.group(5) == null ? null : Integer.valueOf(ins.group(5));
+            rows.put((String) a[0], new StoredRow((String) a[1], (Instant) a[2], (Instant) a[3], (String) a[4], ttl,
+                    ins.group(1) != null ? (String) a[5] : null));
             return Mono.just(true);
         }
         throw new AssertionError("unexpected CQL statement: " + stmt);

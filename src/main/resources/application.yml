@@ -132,6 +132,9 @@ app:
     refresh-interval-ms: 5000   # 5 s — fast enough that a block
                                 # propagates within one tick of any
                                 # node in the cluster.
+    # admin-bff#45: client ids (azp / client_id / sub) of the service principals
+    # whose keys only a superadmin, or that same service, may clear directly.
+    service-writers: ${APP_REVOCATION_SERVICE_WRITERS:}
   url-registry:
     enabled: true
     refresh-interval-ms: 10000  # 10 s — URL registrations are far

@@ -165,7 +165,9 @@ class CassandraSchemaMigrationsTest {
         java.util.LinkedHashMap<String, String> migrations =
                 (java.util.LinkedHashMap<String, String>) field.get(null);
         var ids = new java.util.ArrayList<>(migrations.keySet());
-        assertThat(ids.subList(ids.size() - 2, ids.size())).containsExactly(
+        // 011 + 012 sit right after 010, in that order (later migrations append after them).
+        int at = ids.indexOf("010-gateway-route-access-mfa-required-column");
+        assertThat(ids.subList(at + 1, at + 3)).containsExactly(
                 "011-gateway-route-access-generations-table",
                 "012-gateway-route-access-current-generation-table");
         assertThat(migrations.get("011-gateway-route-access-generations-table"))
@@ -262,5 +264,21 @@ class CassandraSchemaMigrationsTest {
                         .contains("ADD IF NOT EXISTS");
             }
         });
+    }
+
+    /** admin-bff#45 (decision 45b): the revocation row's service writer is a NEW column
+     *  appended as 013, last, as an ALTER; the 002 table entry is left untouched. */
+    @Test
+    void revocationsWrittenByColumn_isAppendedLastAsAlter() throws Exception {
+        var field = CassandraSchemaMigrations.class.getDeclaredField("MIGRATIONS");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.LinkedHashMap<String, String> migrations =
+                (java.util.LinkedHashMap<String, String>) field.get(null);
+        var ids = new java.util.ArrayList<>(migrations.keySet());
+        assertThat(ids.get(ids.size() - 1)).isEqualTo("013-revocations-written-by-column");
+        assertThat(migrations.get("013-revocations-written-by-column"))
+                .isEqualTo("ALTER TABLE revocations ADD IF NOT EXISTS written_by text");
+        assertThat(migrations.get("002-revocations-table")).doesNotContain("written_by");
     }
 }

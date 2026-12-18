@@ -2,6 +2,8 @@ package net.hugmesh.gateway.controller;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -20,7 +22,9 @@ import net.hugmesh.gateway.cache.RevocationListService;
 import net.hugmesh.gateway.security.DomainRegistry;
 import net.hugmesh.gateway.security.Roles;
 
+import java.util.Arrays;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Internal HTTP surface for external callers (admin-bff ban path, user-bff personal-token
@@ -68,6 +72,15 @@ import java.util.Set;
  * (back-compat). A caller whose domain cannot be proven (null — e.g. an untrusted
  * issuer slipping past upstream) fails CLOSED with 403.
  *
+ * <p><b>Service writers</b> (admin-bff#45, decision 45b). {@code
+ * app.revocation.service-writers} lists the service principals (admin-bff's per-brand
+ * service applications) by the client id their token carries in {@code azp}, else
+ * {@code client_id}, else {@code sub}. A row such a caller writes records that writer,
+ * and a DIRECT clear of it, by anyone but a SUPERADMIN or that same service, is 403:
+ * a domain admin cannot lift a suspension admin-bff enforces by deleting its key
+ * here, while admin-bff can still lift its own keys when it ends the suspension.
+ * Empty by default, which leaves every row unstamped and the rule inert.
+ *
  * <p><b>Key shapes</b> (per the design; see {@link RevocationListService}):
  * <ul>
  *   <li>{@code subject:<casdoor-id>} — full Casdoor-auth revocation;</li>
@@ -98,11 +111,55 @@ public class GatewayRevocationController {
 
     private final RevocationListService revocationListService;
     private final DomainRegistry domainRegistry;
+    private final Set<String> serviceWriters;
 
     public GatewayRevocationController(RevocationListService revocationListService,
                                        DomainRegistry domainRegistry) {
+        this(revocationListService, domainRegistry, "");
+    }
+
+    @Autowired
+    public GatewayRevocationController(RevocationListService revocationListService,
+                                       DomainRegistry domainRegistry,
+                                       @Value("${app.revocation.service-writers:}") String serviceWriters) {
         this.revocationListService = revocationListService;
         this.domainRegistry = domainRegistry;
+        this.serviceWriters = serviceWriters == null ? Set.of()
+                : Arrays.stream(serviceWriters.split(","))
+                        .map(String::trim).filter(v -> !v.isEmpty())
+                        .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /**
+     * The configured service principal this token belongs to, or {@code null} for any
+     * other caller. The client id is read from {@code azp}, else {@code client_id},
+     * else {@code sub}; it counts only when it is on {@code app.revocation.service-writers}.
+     * The token itself was already validated (issuer, signature, ADMIN role).
+     */
+    private String serviceWriterOf(Jwt jwt) {
+        if (jwt == null || serviceWriters.isEmpty()) return null;
+        for (String claim : new String[] {"azp", "client_id", "sub"}) {
+            Object v = jwt.getClaims().get(claim);
+            if (v instanceof String id && !id.isBlank() && serviceWriters.contains(id.trim())) {
+                return id.trim();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Decision 45b: a key a service principal wrote is cleared directly only by a
+     * SUPERADMIN or by that same service principal. Evaluated BEFORE the DELETE
+     * (fail-CLOSED). A key with no recorded writer is unaffected.
+     */
+    private Mono<Void> requireWriterOrSuperadmin(Jwt jwt, String key) {
+        String writer = revocationListService.writerOfKey(key);
+        if (writer == null || Roles.isSuperadmin(jwt)) return Mono.empty();
+        if (writer.equals(serviceWriterOf(jwt))) return Mono.empty();
+        log.warn("[gateway-revocation] clear of a service-written key DENIED — writer={} key={}",
+                writer, key);
+        return Mono.error(new ResponseStatusException(
+                HttpStatus.FORBIDDEN, "a key a service wrote is cleared only by a superadmin"));
     }
 
     /**
@@ -177,7 +234,8 @@ public class GatewayRevocationController {
         // key) short-circuits with 403 BEFORE the write is assembled, so a denied
         // caller never persists or refreshes the row.
         return requireSameTenant(jwt, existingOwner, key, "revoke")
-                .then(Mono.defer(() -> revocationListService.revoke(key, reason, ttl, caller)))
+                .then(Mono.defer(() -> revocationListService.revoke(
+                        key, reason, ttl, caller, serviceWriterOf(jwt))))
                 .thenReturn(ResponseEntity.noContent().<Void>build());
     }
 
@@ -191,6 +249,10 @@ public class GatewayRevocationController {
      * DELETE (fail-CLOSED): on a cross-tenant attempt the {@code clear} below is
      * never reached.
      *
+     * <p>A key a configured service principal wrote (admin-bff#45) is cleared only by
+     * a SUPERADMIN or by that same service principal; anyone else gets 403, also
+     * before the DELETE.
+     *
      * @param key URL-encoded revocation key (e.g. {@code hs:matrix:alice:dev1}).
      * @param jwt the authenticated caller (the validated-issuer tenant discriminator).
      * @return 204 No Content on success; 403 on a cross-tenant attempt.
@@ -201,6 +263,7 @@ public class GatewayRevocationController {
         log.debug("[gateway-revocation] DELETE clear key={} caller-domain={}", key, callerDomain(jwt));
         String owner = revocationListService.domainOfKey(key);
         return requireSameTenant(jwt, owner, key, "clear")
+                .then(Mono.defer(() -> requireWriterOrSuperadmin(jwt, key)))
                 .then(Mono.defer(() -> revocationListService.clear(key)))
                 .thenReturn(ResponseEntity.noContent().<Void>build());
     }
