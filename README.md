@@ -467,6 +467,23 @@ lightweight transactions), so a later short write cannot cut a cut-off down. Onl
 `DELETE` lifts a key early. `scripts/test-revocation-keep-later-expiry-live.sh` proves it
 against a throwaway Cassandra.
 
+**Rolling out the keep-later-expiry write (#69, #71).** The compare-and-set only protects a
+key while every writer runs it. During a rolling upgrade from a gateway older than #69, an
+old pod still does the unconditional `INSERT ... USING TTL n`, so its short write (a 1 h role
+grant, say) replaces a 168 h cut-off a new pod already stored and shortens it. Roll out in
+this order:
+
+1. Finish the gateway rollout on both doors (`hugmesh-be-gateway` and `hugmesh-fe-gateway`):
+   every pod on a release that has #69.
+2. Only then let admin-bff turn on `BROKER_GATEWAY_REVOCATION_ENABLED`, or start writing
+   168 h `subject:` cut-offs.
+3. If a cut-off was written while old and new pods were mixed, write it again once the
+   rollout is done.
+
+The rollout cannot be made one step instead. Any rolling strategy, `maxSurge: 0` included,
+still runs old and new pods side by side for a while, and `Recreate` would take a public door
+down for the restart (both gateways scale out under KEDA).
+
 ## Optional capabilities
 
 - **External-client (homeserver) issuance.** `CanonicalSeed`'s `be` rows gate the
