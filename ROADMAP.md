@@ -174,6 +174,12 @@ exists in `hugmesh-games` (see the item).
 - **Work**: audit every infra-touching `@RequestMapping` and apply a consistent
   `@PreAuthorize`. Add a test that asserts every `/actuator/*` returns 403 for
   `ROLE_USER`.
+- **Inventory (measured 2026-12-18)**: `scripts/actuator-denial-inventory.sh [ROOT]`
+  lists, per checked-out Spring service, the tests that assert a signed-in user gets
+  403 and an anonymous caller 401 on `/actuator/*`, and exits 1 on any gap. All 11
+  BFF/API services with a security config carry both; `hugmesh-remote-fragment` is a
+  named exemption (no Spring Security, pod-internal sidecar on 8081). The script is a
+  grep, so it finds the tests; it does not prove them.
 
 ### 11. Per-role schema split 🔭
 
