@@ -250,6 +250,7 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- when Postgres loads. No games-services DENY refinement here, same as the
   -- baked copy (decision 41 authorises exactly this one row).
   ('hugmesh-fe-gateway',   '/bff/superadmin/**',    'ROLE_SUPERADMIN', true),
+  ('hugmesh-fe-gateway',   '/bff/mfa/**',           'ROLE_USER',       true),  -- MFA self-service (decision 49)
   -- Wiki BFF (/bff/wiki/** -> hugmesh-wiki-bff-api), all three rows (decision
   -- 80a = B, hugmesh-generator#329, 2026-09-23). Mirrors the cluster seed
   -- (route-access/initdb/20-schema.sql) + the baked CanonicalSeed.fe() rows role

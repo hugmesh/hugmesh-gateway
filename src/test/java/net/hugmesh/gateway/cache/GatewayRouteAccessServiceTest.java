@@ -674,6 +674,31 @@ class GatewayRouteAccessServiceTest {
         }
     }
 
+    // ── MFA self-service at the fe door (decision 49) ───────────────────────────
+
+    @Test
+    void canonicalSeed_feGateway_mfaSelfService_isPinnedForAnySignedInPrincipal() {
+        // Before the row existed /bff/mfa/** answered NO_RULE, which the filter FORWARDS:
+        // reachable only by the absence of a row. A future /bff/** floor row would have
+        // decided it silently. With the row pinned, anonymous is refused at the door and
+        // every signed-in principal (all floor to ROLE_USER) is let through, so a plain
+        // moderator or user can still enrol and take a step-up challenge.
+        var s = new GatewayRouteAccessService(null, null, "hugmesh-fe-gateway", true, false, null);
+        s.primeForTest(CanonicalSeed.forGateway("hugmesh-fe-gateway"));
+        for (String path : List.of("/bff/mfa/challenge", "/bff/mfa/enroll/totp/verify",
+                                   "/bff/mfa/recovery/regenerate")) {
+            assertThat(s.decide(path, "default", List.of(), List.of()))
+                .as("anonymous must be DENIED at %s (governed, not NO_RULE)", path)
+                .isEqualTo(Decision.DENY);
+            assertThat(s.decide(path, "default", List.of("u1"), List.of("ROLE_USER")))
+                .as("a plain signed-in user reaches %s", path)
+                .isEqualTo(Decision.ALLOW);
+            assertThat(s.decide(path, "default", List.of("u1"), List.of("ROLE_USER", "ROLE_MOD")))
+                .as("a moderator reaches %s (step-up must work for the role it exists for)", path)
+                .isEqualTo(Decision.ALLOW);
+        }
+    }
+
     // ── #244 ACCEPT (decision 41): the superadmin platform console at the fe door ─
 
     @Test
