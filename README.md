@@ -310,6 +310,12 @@ from outside, in this brand?
 - If neither is configured, the baked-in **canonical seed** (`CanonicalSeed`, per tier:
   `pki`/`be`/`fe`, derived by suffix for per-brand instance names) applies. An unknown
   gateway name gets a closed `/**=ROLE_ADMIN` floor, **never** fail-open.
+- **Cassandra only, no Postgres** (`ROUTE_ACCESS_R2DBC_URL` unset, Cassandra wired):
+  Cassandra is then this gateway's authority. A complete cache generation (unioned with
+  the seed) marks the table **primed**, moves `lastRefreshAt` and reports health **UP**
+  (#65, option A). No shipped config runs this way: every gateway Application and
+  `compose.yaml` wire `ROUTE_ACCESS_R2DBC_URL`. While Postgres is wired, a Cassandra load
+  is only a fallback: it never primes, and health stays DOWN until Postgres answers.
 
 A Resilience4j circuit breaker guards the refresh path, so a slow or partitioned
 datastore cannot pile reads up on the scheduler. `app.route-access.enabled` toggles the

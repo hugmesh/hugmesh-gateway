@@ -216,6 +216,32 @@ class RouteAccessCassandraFallbackTest {
         assertThat(health(svc).getStatus()).isEqualTo(Status.UP);
     }
 
+    /** hugmesh-gateway#65, operator decision A: a Cassandra-only install (no
+     *  {@code ROUTE_ACCESS_R2DBC_URL}) counts as primed. Every refresh tick moves
+     *  {@code lastRefreshAt} and health stays UP, the behaviour scenarios S11a and S11b
+     *  measured. Flipping this to option B (never primed without Postgres) must turn
+     *  this test RED. */
+    @Test
+    void cassandraOnlyWiring_staysPrimed_movesLastRefreshAtEveryTick_andStaysUp() throws Exception {
+        var cs = new FakeRouteAccessCassandra();
+        cs.putCompleteGeneration(GATEWAY, "g1", oneRowCache());
+        GatewayRouteAccessService svc = service(null, cs, null);
+        coldStart(svc);
+
+        Instant first = svc.lastRefreshAt();
+        assertThat(first).as("a Cassandra-only cold start moves lastRefreshAt").isNotNull();
+        assertThat(svc.isPrimed()).isTrue();
+        assertThat(health(svc).getStatus()).isEqualTo(Status.UP);
+
+        Thread.sleep(5);
+        svc.refreshNow().block();
+        assertThat(svc.lastRefreshAt()).as("each Cassandra-only tick moves lastRefreshAt")
+                .isAfter(first);
+        assertThat(svc.isPrimed()).isTrue();
+        assertThat(svc.authoritativeSource()).isEqualTo("cassandra");
+        assertThat(health(svc).getStatus()).isEqualTo(Status.UP);
+    }
+
     // ── union semantics ─────────────────────────────────────────────────────────
 
     @Test
