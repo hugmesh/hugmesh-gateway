@@ -323,4 +323,97 @@ class GatewayRevocationControllerTest {
                 .assertNext(r -> assertThat(r.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT))
                 .verifyComplete();
     }
+
+    // ── service writers (admin-bff#45, decision 45b) ──────────────────────────
+
+    private static final String SERVICE = "admin-bff-brandy";
+
+    /** A token admin-bff's brand-y service application would carry. */
+    private static Jwt serviceJwt(String clientId) {
+        return Jwt.withTokenValue("test")
+                .header("alg", "none")
+                .issuedAt(Instant.now())
+                .expiresAt(Instant.now().plusSeconds(60))
+                .subject("svc-" + clientId)
+                .issuer(BRANDY_ISSUER)
+                .claim("azp", clientId)
+                .claim("roles", List.of("admin"))
+                .build();
+    }
+
+    private RevocationListService serviceWrittenKey() {
+        var svc = svc();
+        svc.primeRevokedForTest(Set.of("subject:brandy-user"));
+        svc.primeKeyDomainsForTest(Map.of("subject:brandy-user", "brandy"));
+        svc.primeKeyWritersForTest(Map.of("subject:brandy-user", SERVICE));
+        return svc;
+    }
+
+    @Test
+    void serviceWrittenKey_sameBrandAdmin_cannotClearIt_403() {
+        // DENY: decision 45b. Even the owning brand's own admin may not directly lift
+        // a key admin-bff wrote; only a superadmin or admin-bff itself may.
+        var svc = serviceWrittenKey();
+        var ctrl = new GatewayRevocationController(svc, multiBrandRegistry(), SERVICE);
+
+        StepVerifier.create(ctrl.clear("subject:brandy-user", brandAdmin(BRANDY_ISSUER)))
+                .expectErrorSatisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode())
+                        .isEqualTo(HttpStatus.FORBIDDEN))
+                .verify();
+        assertThat(svc.isRevoked("subject:brandy-user")).isTrue();
+    }
+
+    @Test
+    void serviceWrittenKey_superadmin_mayClearIt_204() {
+        var ctrl = new GatewayRevocationController(serviceWrittenKey(), multiBrandRegistry(), SERVICE);
+
+        StepVerifier.create(ctrl.clear("subject:brandy-user", brandSuperadmin(BRANDX_ISSUER)))
+                .assertNext(r -> assertThat(r.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT))
+                .verifyComplete();
+    }
+
+    @Test
+    void serviceWrittenKey_itsOwnWriter_mayClearIt_204() {
+        // ALLOW: admin-bff lifts its own key when the suspension ends.
+        var ctrl = new GatewayRevocationController(serviceWrittenKey(), multiBrandRegistry(), SERVICE);
+
+        StepVerifier.create(ctrl.clear("subject:brandy-user", serviceJwt(SERVICE)))
+                .assertNext(r -> assertThat(r.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT))
+                .verifyComplete();
+    }
+
+    @Test
+    void serviceWrittenKey_anotherConfiguredService_cannotClearIt_403() {
+        var ctrl = new GatewayRevocationController(serviceWrittenKey(), multiBrandRegistry(),
+                SERVICE + ",admin-bff-other");
+
+        StepVerifier.create(ctrl.clear("subject:brandy-user", serviceJwt("admin-bff-other")))
+                .expectErrorSatisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode())
+                        .isEqualTo(HttpStatus.FORBIDDEN))
+                .verify();
+    }
+
+    @Test
+    void serviceWrittenKey_aClientIdNotConfigured_isTreatedAsAnyAdmin_403() {
+        // The azp claim alone proves nothing: it counts only when it is configured.
+        var ctrl = new GatewayRevocationController(serviceWrittenKey(), multiBrandRegistry(), "");
+
+        StepVerifier.create(ctrl.clear("subject:brandy-user", serviceJwt(SERVICE)))
+                .expectErrorSatisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode())
+                        .isEqualTo(HttpStatus.FORBIDDEN))
+                .verify();
+    }
+
+    @Test
+    void handWrittenKey_isUnaffectedByTheServiceRule_204() {
+        // A key with no recorded writer keeps the tenant rule only.
+        var svc = svc();
+        svc.primeRevokedForTest(Set.of("subject:brandy-user"));
+        svc.primeKeyDomainsForTest(Map.of("subject:brandy-user", "brandy"));
+        var ctrl = new GatewayRevocationController(svc, multiBrandRegistry(), SERVICE);
+
+        StepVerifier.create(ctrl.clear("subject:brandy-user", brandAdmin(BRANDY_ISSUER)))
+                .assertNext(r -> assertThat(r.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT))
+                .verifyComplete();
+    }
 }

@@ -459,6 +459,17 @@ the underlying `revoke`/`clear`. `ROLE_SUPERADMIN` is the only cross-brand bypas
 control plane). An unscoped or `default`-owned key stays writable in single-tenant
 setups (back-compat).
 
+**A key admin-bff wrote is cleared directly only by a superadmin (admin-bff#45).**
+`app.revocation.service-writers` (env `APP_REVOCATION_SERVICE_WRITERS`, comma-separated,
+empty by default) lists the service principals by the client id their token carries in
+`azp`, else `client_id`, else `sub`: admin-bff's per-brand service applications. A key
+such a caller writes records it in `revocations.written_by` (migration 013), and a later
+write that extends the key keeps that writer. A `DELETE` of such a key from anyone but a
+`ROLE_SUPERADMIN` or that same service principal is **403**, checked before the delete,
+so a domain admin cannot lift a suspension admin-bff enforces, while admin-bff can still
+lift its own keys when the suspension ends. With the list empty no key is stamped and
+the rule does nothing.
+
 **A key can be extended, never shortened.** Several writers share one key (admin-bff writes
 `subject:<user>` for a 168 h account-disable or role-revoke cut-off, a 1 h role grant, and
 a 1 h suspension tick every 30 s). `RevocationListService.revoke` keeps the later of the

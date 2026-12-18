@@ -97,14 +97,18 @@ public class RevocationListService {
 
     /** Followed by the TTL in seconds. */
     static final String INSERT_IF_ABSENT_TTL_PREFIX =
-            "INSERT INTO revocations (revocation_key, reason, revoked_at, expires_at, domain) "
-            + "VALUES (?, ?, ?, ?, ?) IF NOT EXISTS USING TTL ";
+            "INSERT INTO revocations (revocation_key, reason, revoked_at, expires_at, domain, written_by) "
+            + "VALUES (?, ?, ?, ?, ?, ?) IF NOT EXISTS USING TTL ";
 
     /** {@code %d} is the TTL in seconds. Sets every non-key column, so no cell is left on an
      *  older, shorter TTL. */
     static final String UPDATE_IF_EXPIRY_TEMPLATE =
-            "UPDATE revocations USING TTL %d SET reason = ?, revoked_at = ?, expires_at = ?, domain = ? "
-            + "WHERE revocation_key = ? IF expires_at = ?";
+            "UPDATE revocations USING TTL %d SET reason = ?, revoked_at = ?, expires_at = ?, domain = ?, "
+            + "written_by = ? WHERE revocation_key = ? IF expires_at = ?";
+
+    /** The poll that mirrors every row's key, reason, owner, time and service writer. */
+    static final String SELECT_ALL =
+            "SELECT revocation_key, reason, domain, revoked_at, written_by FROM revocations";
 
     static final String SELECT_REMAINING_TTL =
             "SELECT TTL(revoked_at) AS ttl_left FROM revocations WHERE revocation_key = ?";
@@ -153,6 +157,16 @@ public class RevocationListService {
      * (a row an older gateway wrote) has no entry and rejects every token, as before.
      */
     private final ConcurrentMap<String, Instant> revokedAts = new ConcurrentHashMap<>();
+
+    /**
+     * Per-key SERVICE WRITER (admin-bff#45): the service principal that wrote the row,
+     * mirrored from {@code revocations.written_by}. Null for a row an admin wrote by
+     * hand, and for every row an older gateway wrote. The write surface lets only a
+     * SUPERADMIN, or that same service principal, clear a key that carries one, so a
+     * domain admin cannot directly lift a suspension admin-bff enforces. Once stamped,
+     * a later overwrite keeps the stamp (see {@link #writeKeepingLaterExpiry}).
+     */
+    private final ConcurrentMap<String, String> keyWriters = new ConcurrentHashMap<>();
 
     /**
      * Resolved identity of a homeserver bearer token, mirrored from the
@@ -297,7 +311,8 @@ public class RevocationListService {
         var nextReasons = new ConcurrentHashMap<String, String>();
         var nextDomains = new ConcurrentHashMap<String, String>();
         var nextAts = new ConcurrentHashMap<String, Instant>();
-        return cql.queryForRows("SELECT revocation_key, reason, domain, revoked_at FROM revocations")
+        var nextWriters = new ConcurrentHashMap<String, String>();
+        return cql.queryForRows(SELECT_ALL)
                 .doOnNext(row -> {
                     String k = row.getString("revocation_key");
                     if (k != null) {
@@ -308,6 +323,8 @@ public class RevocationListService {
                         if (d != null && !d.isBlank()) nextDomains.put(k, d);
                         Instant at = row.getInstant("revoked_at");
                         if (at != null) nextAts.put(k, at);
+                        String w = row.getString("written_by");
+                        if (w != null && !w.isBlank()) nextWriters.put(k, w);
                     }
                 })
                 .then(Mono.fromRunnable(() -> {
@@ -318,6 +335,8 @@ public class RevocationListService {
                     keyDomains.putAll(nextDomains);
                     revokedAts.clear();
                     revokedAts.putAll(nextAts);
+                    keyWriters.clear();
+                    keyWriters.putAll(nextWriters);
                     lastRefreshAt = Instant.now();
                     log.debug("[revocation] refreshed: {} keys", next.size());
                 }))
@@ -417,6 +436,19 @@ public class RevocationListService {
      * left to the table default) is measured by its remaining cell TTL instead.
      */
     public Mono<Void> revoke(String key, String reason, long ttlSeconds, @Nullable String domain) {
+        return revoke(key, reason, ttlSeconds, domain, null);
+    }
+
+    /**
+     * {@link #revoke(String, String, long, String)}, also recording the SERVICE WRITER
+     * ({@code writtenBy}, admin-bff#45): the service principal the write surface
+     * recognised as the caller, or {@code null} for an admin writing by hand. A row that
+     * already carries a service writer keeps it when a later write extends it, so a
+     * hand-written refresh can never strip the stamp that makes the key
+     * SUPERADMIN-only to clear.
+     */
+    public Mono<Void> revoke(String key, String reason, long ttlSeconds, @Nullable String domain,
+                             @Nullable String writtenBy) {
         if (key == null || key.isBlank()) {
             return Mono.error(new IllegalArgumentException("revocation key must be non-blank"));
         }
@@ -425,12 +457,13 @@ public class RevocationListService {
             return Mono.empty();
         }
         String owner = normalizeDomain(domain);
+        String writer = (writtenBy == null || writtenBy.isBlank()) ? null : writtenBy.trim();
         long ttl = ttlSeconds > 0 ? ttlSeconds : TABLE_DEFAULT_TTL_SECONDS;
         // Cassandra timestamps carry milliseconds; truncate so the value compared here is
         // the value stored.
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         Instant expiresAt = now.plusSeconds(ttl);
-        return writeKeepingLaterExpiry(key, reason, now, expiresAt, ttl, owner, 1)
+        return writeKeepingLaterExpiry(key, reason, now, expiresAt, ttl, owner, writer, 1)
                 .doOnNext(stored -> {
                     // Reflect the row that is now in Cassandra locally so this pod enforces it
                     // without waiting for the next poll; other pods converge on their tick.
@@ -447,6 +480,8 @@ public class RevocationListService {
                     else keyDomains.remove(key);
                     if (stored.revokedAt() != null) revokedAts.put(key, stored.revokedAt());
                     else revokedAts.remove(key);
+                    if (stored.writer() != null) keyWriters.put(key, stored.writer());
+                    else keyWriters.remove(key);
                     if (stored.written()) {
                         log.info("[revocation] revoked key={} ttl={}s domain={} reason={}",
                                 key, ttl, owner, reason);
@@ -463,46 +498,51 @@ public class RevocationListService {
      *  an existing, later-expiring row was kept as it was. */
     private record StoredRevocation(boolean written, @Nullable String reason,
                                     @Nullable String owner, @Nullable Instant expiresAt,
-                                    @Nullable Instant revokedAt) {}
+                                    @Nullable Instant revokedAt, @Nullable String writer) {}
 
     private Mono<StoredRevocation> writeKeepingLaterExpiry(String key, String reason, Instant now,
                                                            Instant expiresAt, long ttl,
-                                                           @Nullable String owner, int attempt) {
+                                                           @Nullable String owner,
+                                                           @Nullable String writer, int attempt) {
         if (attempt > MAX_CAS_ATTEMPTS) {
             return Mono.error(new IllegalStateException("revocation of " + key + " lost the "
                     + "compare-and-set " + MAX_CAS_ATTEMPTS + " times to concurrent writers; "
                     + "nothing was written"));
         }
-        return cql.queryForRows(INSERT_IF_ABSENT_TTL_PREFIX + ttl, key, reason, now, expiresAt, owner)
+        return cql.queryForRows(INSERT_IF_ABSENT_TTL_PREFIX + ttl, key, reason, now, expiresAt, owner, writer)
                 .next()
                 .switchIfEmpty(Mono.error(new IllegalStateException(
                         "no result row for the conditional insert of " + key)))
                 .flatMap(row -> {
                     if (row.getBoolean(APPLIED)) {
-                        return Mono.just(new StoredRevocation(true, reason, owner, expiresAt, now));
+                        return Mono.just(new StoredRevocation(true, reason, owner, expiresAt, now, writer));
                     }
                     // Not applied: the row is already there and came back with the result.
                     Instant storedExpiry = row.getInstant("expires_at");   // null on a row an older gateway wrote
                     String storedReason = row.getString("reason");
                     String storedOwner = normalizeDomain(row.getString("domain"));
                     Instant storedRevokedAt = row.getInstant("revoked_at");   // a kept row keeps ITS time
+                    String storedWriter = blankToNull(row.getString("written_by"));
+                    // A service-written row keeps its writer through any later extension.
+                    String nextWriter = storedWriter != null ? storedWriter : writer;
                     return currentExpiryOf(key, storedExpiry).flatMap(current -> {
                         if (current.isPresent() && !expiresAt.isAfter(current.get())) {
                             return Mono.just(new StoredRevocation(false, storedReason, storedOwner,
-                                    current.get(), storedRevokedAt));
+                                    current.get(), storedRevokedAt, storedWriter));
                         }
                         if (current.isEmpty()) {
                             // Gone between the conditional insert and the TTL read (expired or
                             // cleared): start again, and the insert will now apply.
                             return writeKeepingLaterExpiry(key, reason, now, expiresAt, ttl, owner,
-                                    attempt + 1);
+                                    writer, attempt + 1);
                         }
                         return Mono.from(cql.execute(UPDATE_IF_EXPIRY_TEMPLATE.formatted(ttl),
-                                        reason, now, expiresAt, owner, key, storedExpiry))
+                                        reason, now, expiresAt, owner, nextWriter, key, storedExpiry))
                                 .flatMap(applied -> applied
-                                        ? Mono.just(new StoredRevocation(true, reason, owner, expiresAt, now))
+                                        ? Mono.just(new StoredRevocation(true, reason, owner, expiresAt, now,
+                                                nextWriter))
                                         : writeKeepingLaterExpiry(key, reason, now, expiresAt, ttl,
-                                                owner, attempt + 1));
+                                                owner, writer, attempt + 1));
                     });
                 });
     }
@@ -560,6 +600,7 @@ public class RevocationListService {
                     reasons.remove(key);
                     keyDomains.remove(key);
                     revokedAts.remove(key);
+                    keyWriters.remove(key);
                     log.info("[revocation] cleared key={}", key);
                 })
                 .then();
@@ -577,6 +618,21 @@ public class RevocationListService {
     @Nullable
     public String domainOfKey(String key) {
         return key == null ? null : keyDomains.get(key);
+    }
+
+    /**
+     * The SERVICE WRITER of a revocation key as of the last refresh (or a local revoke
+     * on this pod): the service principal that wrote it, or {@code null} for a key an
+     * admin wrote by hand, a key an older gateway wrote, or an unknown key.
+     */
+    @Nullable
+    public String writerOfKey(String key) {
+        return key == null ? null : keyWriters.get(key);
+    }
+
+    @Nullable
+    private static String blankToNull(@Nullable String v) {
+        return (v == null || v.isBlank()) ? null : v;
     }
 
     /** Canonicalize an owning-domain value: {@code null}/blank/"default" -&gt;
@@ -632,6 +688,13 @@ public class RevocationListService {
     public void primeKeyDomainsForTest(Map<String, String> domains) {
         keyDomains.clear();
         domains.forEach((k, d) -> { if (d != null && !d.isBlank()) keyDomains.put(k, d); });
+    }
+
+    /** Test seam — prime the per-key service-writer snapshot without a live datastore.
+     *  Public for the same cross-package reason as {@link #primeRevokedForTest}. */
+    public void primeKeyWritersForTest(Map<String, String> writers) {
+        keyWriters.clear();
+        writers.forEach((k, w) -> { if (w != null && !w.isBlank()) keyWriters.put(k, w); });
     }
 
     /** Test seam — prime the hs_tokens snapshot without a live datastore.
