@@ -627,10 +627,6 @@ final class CanonicalSeed {
                 // named in MFA_REQUIRED_FALLBACK_ROWS still keeps D8's
                 // mfaRequired=false default unchanged.
                 r(FE, "/bff/superadmin/**", "ROLE_SUPERADMIN"),
-                // MFA self-service (enroll, challenge, recovery): any signed-in principal.
-                // Pinned in lockstep with the cluster seed (hugmesh-generator, decision 49) so
-                // a later /bff/** floor row cannot cut step-up off. mfa_required stays false.
-                r(FE, "/bff/mfa/**", "ROLE_USER"),
                 // ── Wiki BFF (/bff/wiki/** -> hugmesh-wiki-bff-api) ────────────
                 // Decision 80a = B (hugmesh-generator#329, operator answer
                 // 2026-09-23): ALL THREE wiki rows, mirroring the cluster Postgres
