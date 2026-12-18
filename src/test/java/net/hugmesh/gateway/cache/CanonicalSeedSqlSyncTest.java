@@ -53,8 +53,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class CanonicalSeedSqlSyncTest {
 
-    static final String VENDORED_COMMIT = "7f34634106beb7181651e125b5eaee56bd13b1eb";
-    static final String VENDORED_BLOB = "371f1b9fb461efa02fcb9f5b78a626982d2d8280";
+    static final String VENDORED_COMMIT = "1ffc5725c66505fcc34cc4726be5fcc5d611e60c";
+    static final String VENDORED_BLOB = "9791f4046ad2db94962f58dd4359c2f68376a859";
     private static final String RESOURCE = "/route-access/generator-20-schema.sql";
 
     private static final String PKI = CanonicalSeed.PKI;
@@ -78,6 +78,11 @@ class CanonicalSeedSqlSyncTest {
             new Key(FE, "/social/mastodon/**", "ROLE_USER", true),
             "the fe social shells stay congruent with the be platform gates "
             + "(canonicalSeed_feGateway_socialShellsGatedByPlatformRoles)",
+            new Key(FE, "/bff/user/avatar/public/**", "PUBLIC", true),
+            "the cluster seed spells the public avatar row with a trailing /** (the route-access oracle "
+            + "models only that form, hugmesh-generator#1472); the baked floor keeps the narrower "
+            + "single-segment /bff/user/avatar/public/* that SecurityConfig also permits, so a deeper path "
+            + "is never public here (see SEED_ONLY)",
             new Key(FE, "/bff/superadmin/games-services/**", "ROLE_SUPERADMIN", false),
             "decision 41 authorises only the platform /bff/superadmin/** row; mirroring the decision-28 "
             + "deny row was asked and answered NO on hugmesh-generator#347 "
@@ -96,8 +101,8 @@ class CanonicalSeedSqlSyncTest {
             new Key(BE, "/oauth/authorize/**", "ROLE_MOD", true),
             new Key(BE, "/oauth/token", "ROLE_MASTODON_EXTERNAL_CLIENT", true),
             new Key(BE, "/oauth/token", "ROLE_MOD", true),
-            // a profile picture by its unguessable handle (user-bff PublicAvatarController); the generator
-            // cluster seed gains the same row in its own change, then this entry is removed on re-vendor
+            // a profile picture by its unguessable handle (user-bff PublicAvatarController); the cluster
+            // seed carries it as /bff/user/avatar/public/** (see SQL_ONLY): the baked floor stays single-segment
             new Key(FE, "/bff/user/avatar/public/*", "PUBLIC", true),
             // the fe social shells' platform-role gate (see SQL_ONLY)
             new Key(FE, "/social/matrix/**", "ROLE_MATRIX", true),
