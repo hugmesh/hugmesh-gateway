@@ -183,13 +183,12 @@ exists in `hugmesh-games` (see the item).
 - **Mutation check (measured 2026-12-22)**: `scripts/actuator-denial-mutation.sh [ROOT]
   [REPO...]` copies each service, inserts `pathMatchers("/actuator/**").permitAll()`
   ahead of its role gate, and runs the test classes that mention `/actuator` before and
-  after. 8 of the 11 went red under the mutation: admin-bff, character-forge-bff,
-  forum-bff, gateway, mesh-bff, mod-bff, tube-bff and user-bff. In mod-bff,
-  `MultiIssuer401FailClosedBootTest` needs a running Postgres, so it was left out and the
-  other two classes were judged. Not measured yet: hugmesh-actions, federation-api and
-  wiki-bff, whose dependencies were not in the offline Maven cache used for the run. A
-  control (the gateway with its actuator tests swapped for one that asserts nothing)
-  is reported `SURVIVED`, so the script does not pass by default.
+  after. All 11 went red under the mutation: actions, admin-bff, character-forge-bff,
+  federation-api, forum-bff, gateway, mesh-bff, mod-bff, tube-bff, user-bff and
+  wiki-bff. In mod-bff, `MultiIssuer401FailClosedBootTest` needs a running Postgres, so
+  it was left out and the other two classes were judged. A control (the gateway with
+  its actuator tests swapped for one that asserts nothing) is reported `SURVIVED`, so
+  the script does not pass by default.
 
 ### 11. Per-role schema split 🔭
 
