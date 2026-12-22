@@ -1,0 +1,10 @@
+{
+  "id": "casdoor:alice@example.test",
+  "provider": "casdoor",
+  "roles": ["user", "mod"],
+  "registrationComplete": true,
+  "status": "active",
+  "mfaSatisfied": true,
+  "casdoorSub": "2f3a9c1e-7b4d-4e08-9a21-5c6d7e8f9a0b",
+  "issuer": "https://id.example.test"
+}
