@@ -782,7 +782,8 @@ Future work that **extends this gateway** but is **not on `main`**. (State conve
   default, exchange stays dark** (see *Opaque `bff_` session handling* above). 🚧 **Still
   owed:** confirming that admin-bff's `/bff/internal/session/introspect` endpoint is
   reachable and working on every live deployment (this repo cannot check that from its
-  own code); deciding whether and when to turn the exchange flag on too (the cross-repo
+  own code; the JSON both sides agree on is pinned by `BffSessionIntrospectContractTest`
+  here and `InternalAccountIntrospectContractTest` in admin-bff, #45); deciding whether and when to turn the exchange flag on too (the cross-repo
   SSO ensemble, tracked in [`ROADMAP.md`](ROADMAP.md) §12); and the live SSO e2e.
   Cloudflare fronts prod.
 - ✅ **Casdoor MFA floor: gateway layer merged, ships dark.** The gateway-side MFA
