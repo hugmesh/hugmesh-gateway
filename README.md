@@ -786,6 +786,12 @@ Future work that **extends this gateway** but is **not on `main`**. (State conve
   here and `InternalAccountIntrospectContractTest` in admin-bff, #45); deciding whether and when to turn the exchange flag on too (the cross-repo
   SSO ensemble, tracked in [`ROADMAP.md`](ROADMAP.md) §12); and the live SSO e2e.
   Cloudflare fronts prod.
+- 🚧 **`/actuator/**` denial across the Spring services (#48).** Every one of the 11
+  services has a test that a signed-in user gets 403 and an anonymous caller 401
+  (`scripts/actuator-denial-inventory.sh`). Permitting `/actuator/**` turns 8 of them red
+  (`scripts/actuator-denial-mutation.sh`). **Still owed:** the same run for
+  hugmesh-actions, federation-api and wiki-bff, which need their dependencies downloaded
+  first; see [`ROADMAP.md`](ROADMAP.md) §10.
 - ✅ **Casdoor MFA floor: gateway layer merged, ships dark.** The gateway-side MFA
   primitives are on `main` but default-off: the `mfa_required` column on
   `gateway_route_access` (fail-closed), the `MFA_SATISFIED` authority emitted by
