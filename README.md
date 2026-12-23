@@ -26,6 +26,9 @@ unified platform baseline. It declares the shared
 dependency**. No source file imports it yet. The gateway keeps its own `Roles`,
 `DomainRegistry`, `CasdoorAuthorities` and `TenancyResourceServerConfig`, because its
 `Roles` and `DomainRegistry` have methods commons lacks (see the `pom.xml` comment).
+`CommonsParityContractTest` feeds the same tokens and issuer settings to these copies
+and to the pinned commons classes, and fails as soon as their shared behaviour differs
+(hugmesh-commons#13).
 It keeps `spring-boot-starter-parent` on purpose, instead of the BFF-focused
 [`hugmesh-parent`](https://github.com/hugmesh/hugmesh-parent) metapom. It does **not**
 depend on [`hugmesh-auth-core`](https://github.com/hugmesh/hugmesh-auth-core); only the
