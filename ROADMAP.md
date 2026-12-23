@@ -52,10 +52,10 @@ work. Each maps to source in this repo.
 ## Remaining work — separate branches / PRs / repos
 
 The numbers follow the original design brief. Each item is a discrete deliverable.
-Cross-repo items name their target repo(s). Items 3, 6 and 7 are done and stay here
-so the numbers hold. Items 1, 2, 8, 9, 10 and 11 are plans, and nobody re-checked
-them against the other repos on 2026-10-07. Item 5 was checked, and part of it
-exists in `hugmesh-games` (see the item).
+Cross-repo items name their target repo(s). Items 3, 6 and 7 are done, and item 11
+was dropped. They stay here so the numbers hold. Items 1, 2, 8, 9 and 10 are plans,
+and nobody re-checked them against the other repos on 2026-10-07. Item 5 was
+checked, and part of it exists in `hugmesh-games` (see the item).
 
 ### 1. Per-instance deployment config — same image, different name 🔭
 
@@ -79,7 +79,6 @@ exists in `hugmesh-games` (see the item).
      instances) provisioned from `domain_registry` rows.
   2. The app federation pattern — DB-hosted federated remotes, host shell,
      OpenAPI explorer (per the platform UI standard).
-  3. A per-role schema register on the BFFs (see item 11).
 - **Acceptance**: a basic auth/listing matrix passes for a newly provisioned brand.
 
 ### 3. `hugmesh-actions` role-sync service ✅ (shipped in hugmesh-actions)
@@ -190,13 +189,13 @@ exists in `hugmesh-games` (see the item).
   its actuator tests swapped for one that asserts nothing) is reported `SURVIVED`, so
   the script does not pass by default.
 
-### 11. Per-role schema split 🔭
+### 11. Per-role schema split — dropped (#49)
 
-- **Repo**: the relevant BFF + a new Liquibase changelog.
-- **Work**: split the `users`-shaped surface into per-role schemas (`accounts.*`)
-  with foreign keys back to the Casdoor user id. This lets each role keep its own
-  denormalized view: mods get scoped lists, admins get contact info, users get
-  their own rosters and preferences.
+- **Decision (2026-12-23)**: taken off the roadmap until a service needs it. No
+  service asks for per-role `accounts.*` schemas, the capability and role tables
+  may already give each role its scoped lists, and the split would change the live
+  admin-bff database and every BFF that reads users. A new issue with a concrete
+  need and a Liquibase migration plan can bring it back.
 
 ### 12. SSO BFF-JWT custody — gateway `bff_` bridges ✅ (cross-repo SSO ensemble still in flight)
 
