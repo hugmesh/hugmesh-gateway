@@ -371,18 +371,5 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   ('hugmesh-fe-gateway',   '/bff/owncast/**',                 'ROLE_OWNCAST',                    true),
   ('hugmesh-fe-gateway',   '/bff/tube/admin/access/**',       'ROLE_ADMIN',                      true),
   ('hugmesh-fe-gateway',   '/bff/tube/admin/storage-budget/**', 'ROLE_ADMIN',                      true),
-  ('hugmesh-fe-gateway',   '/bff/tube/**',                    'ROLE_TUBE',                       true),
-  ('hugmesh-fe-gateway',   '/bff/home/**',                    'ROLE_HOME',                       true),
-  ('hugmesh-fe-gateway',   '/bff/home/**',                    'ROLE_HOME_MANAGER',               true),
-  ('hugmesh-fe-gateway',   '/bff/home/**',                    'ROLE_HOME_KIOSK',                 true),
-  ('hugmesh-fe-gateway',   '/bff/home/me',                    'ROLE_HOME',                       true),
-  ('hugmesh-fe-gateway',   '/bff/home/me',                    'ROLE_HOME_MANAGER',               true),
-  ('hugmesh-fe-gateway',   '/bff/home/me',                    'ROLE_HOME_KIOSK',                 true),
-  ('hugmesh-fe-gateway',   '/bff/home/me',                    'ROLE_HOME_CAMERA',                true),
-  ('hugmesh-fe-gateway',   '/bff/home/camera/**',             'ROLE_HOME_CAMERA',                true),
-  ('hugmesh-fe-gateway',   '/bff/home/manager/**',            'ROLE_HOME_MANAGER',               true),
-  ('hugmesh-fe-gateway',   '/bff/home/admin/**',              'ROLE_ADMIN',                      true),
-  ('hugmesh-fe-gateway',   '/building/**',                    'ROLE_HOME',                       true),
-  ('hugmesh-fe-gateway',   '/building/**',                    'ROLE_HOME_MANAGER',               true),
-  ('hugmesh-fe-gateway',   '/building/**',                    'ROLE_HOME_KIOSK',                 true)
+  ('hugmesh-fe-gateway',   '/bff/tube/**',                    'ROLE_TUBE',                       true)
 ON CONFLICT DO NOTHING;
