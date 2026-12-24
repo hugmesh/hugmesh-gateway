@@ -172,7 +172,8 @@ final class CanonicalSeed {
             "seed:" + FE + ":/bff/forum/admin/**:ROLE_ADMIN",
             "seed:" + FE + ":/bff/owncast/admin/**:ROLE_ADMIN",
             "seed:" + FE + ":/bff/tube/admin/access/**:ROLE_ADMIN",
-            "seed:" + FE + ":/bff/tube/admin/storage-budget/**:ROLE_ADMIN");
+            "seed:" + FE + ":/bff/tube/admin/storage-budget/**:ROLE_ADMIN",
+            "seed:" + FE + ":/bff/home/admin/**:ROLE_ADMIN");
 
     private static Rule r(String gateway, String pattern, String role) {
         // domain=null => UNSCOPED (applies to any target brand). The baked-in seed
@@ -824,6 +825,20 @@ final class CanonicalSeed {
                 r(FE, "/bff/owncast/**",                   "ROLE_OWNCAST"),
                 r(FE, "/bff/tube/admin/access/**",         "ROLE_ADMIN"),
                 r(FE, "/bff/tube/admin/storage-budget/**", "ROLE_ADMIN"),
-                r(FE, "/bff/tube/**",                      "ROLE_TUBE"));
+                r(FE, "/bff/tube/**",                      "ROLE_TUBE"),
+                // ·· home and building (UI at /building: /home is the shell's public page) ··
+                r(FE, "/bff/home/**",                      "ROLE_HOME"),
+                r(FE, "/bff/home/**",                      "ROLE_HOME_MANAGER"),
+                r(FE, "/bff/home/**",                      "ROLE_HOME_KIOSK"),
+                r(FE, "/bff/home/me",                      "ROLE_HOME"),
+                r(FE, "/bff/home/me",                      "ROLE_HOME_MANAGER"),
+                r(FE, "/bff/home/me",                      "ROLE_HOME_KIOSK"),
+                r(FE, "/bff/home/me",                      "ROLE_HOME_CAMERA"),
+                r(FE, "/bff/home/camera/**",               "ROLE_HOME_CAMERA"),
+                r(FE, "/bff/home/manager/**",              "ROLE_HOME_MANAGER"),
+                r(FE, "/bff/home/admin/**",                "ROLE_ADMIN"),
+                r(FE, "/building/**",                      "ROLE_HOME"),
+                r(FE, "/building/**",                      "ROLE_HOME_MANAGER"),
+                r(FE, "/building/**",                      "ROLE_HOME_KIOSK"));
     }
 }
