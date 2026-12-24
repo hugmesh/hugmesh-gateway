@@ -207,7 +207,7 @@ The resource-server `SecurityWebFilterChain` applies the coarse, role-only floor
   native-login credential POST). The `/bff/public/*` paths and the password-reset paths
   are exact matches, not subtrees.
 - **FE tier only** (instance name ends in `-fe-gateway`), `GET` only, `permitAll`: the
-  SPA shell (`/`, `/index.html`, `/favicon.ico`, `/importmap.json`,
+  SPA shell (`/`, `/index.html`, `/favicon.ico`, `/apple-touch-icon.png`, `/importmap.json`,
   `/remoteEntry.json`, `/*.js`, `/*.css`, `/assets/**`), `/login/**`,
   `/api/federation/vanity`, `/api/federation/vanity/**` and
   `/api/federation/capabilities`. On the pki and be tiers (and for an unknown instance

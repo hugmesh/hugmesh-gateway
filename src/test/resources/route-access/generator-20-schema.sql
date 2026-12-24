@@ -425,7 +425,8 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- fe() (hugmesh-gateway PR #72) — these rows were added there and were
   -- missing here (dual-write seed drift), this closes that gap.
   ('hugmesh-fe-gateway',  '/index.html',           'PUBLIC', true),  -- public (anon SPA shell doc)
-  ('hugmesh-fe-gateway',  '/favicon.ico',          'PUBLIC', true),  -- public (anon SPA shell)
+  ('hugmesh-fe-gateway',  '/favicon.ico',          'PUBLIC', true),  -- public (anon SPA shell; each domain gets its own icon from admin-bff, #1587)
+  ('hugmesh-fe-gateway',  '/apple-touch-icon.png', 'PUBLIC', true),  -- public (each domain gets its own touch icon from admin-bff, #1587)
   ('hugmesh-fe-gateway',  '/importmap.json',       'PUBLIC', true),  -- public (module-federation import map)
   ('hugmesh-fe-gateway',  '/remoteEntry.json',     'PUBLIC', true),  -- public (module-federation remote entry)
   ('hugmesh-fe-gateway',  '/*.js',                 'PUBLIC', true),  -- public (webroot hashed JS bundles)
