@@ -523,6 +523,10 @@ public class SecurityConfig {
             "/",
             "/index.html",
             "/favicon.ico",
+            // The Apple touch icon. Like /favicon.ico, the fe route sends it to admin-bff's
+            // public per-domain icon (hugmesh-generator#1587), and a phone fetches it before
+            // anyone signs in.
+            "/apple-touch-icon.png",
             "/importmap.json",
             "/remoteEntry.json",
             "/*.js",

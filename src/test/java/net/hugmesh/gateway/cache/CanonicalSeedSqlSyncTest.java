@@ -54,7 +54,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CanonicalSeedSqlSyncTest {
 
     static final String VENDORED_COMMIT = "5aff9c8d93b1414b7bc4ffa94b16caca4adf2154";
-    static final String VENDORED_BLOB = "2b7f846f9592e13c4c500cd145c0299839cc9170";
+    static final String VENDORED_BLOB = "6312002272c5da52c1d5ab178dec18ab9aaf9d60";
     private static final String RESOURCE = "/route-access/generator-20-schema.sql";
 
     private static final String PKI = CanonicalSeed.PKI;

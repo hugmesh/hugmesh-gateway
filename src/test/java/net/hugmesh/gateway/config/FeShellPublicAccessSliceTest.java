@@ -73,6 +73,7 @@ class FeShellPublicAccessSliceTest extends SecuritySliceSupport {
             "/",
             "/index.html",
             "/favicon.ico",
+            "/apple-touch-icon.png",
             "/importmap.json",
             "/remoteEntry.json",
             "/main-PCXO4T2D.js",
@@ -283,7 +284,7 @@ class FeShellPublicAccessSliceTest extends SecuritySliceSupport {
     @RestController
     static class ProbeController {
         @RequestMapping({
-                "/", "/index.html", "/favicon.ico", "/importmap.json",
+                "/", "/index.html", "/favicon.ico", "/apple-touch-icon.png", "/importmap.json",
                 "/remoteEntry.json", "/main-PCXO4T2D.js", "/styles-76A67VRN.css",
                 "/assets/logo.svg",
                 "/api/federation/vanity", "/api/federation/vanity/somebody",

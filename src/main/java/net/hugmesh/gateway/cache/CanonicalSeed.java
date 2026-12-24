@@ -453,6 +453,9 @@ final class CanonicalSeed {
                 // parity skew) — the two layers now open the SAME surface.
                 r(FE, "/index.html",        "PUBLIC"),
                 r(FE, "/favicon.ico",       "PUBLIC"),
+                // The Apple touch icon, served per domain by admin-bff like the
+                // favicon (hugmesh-generator#1587).
+                r(FE, "/apple-touch-icon.png", "PUBLIC"),
                 r(FE, "/importmap.json",    "PUBLIC"),
                 r(FE, "/remoteEntry.json",  "PUBLIC"),
                 r(FE, "/*.js",              "PUBLIC"),

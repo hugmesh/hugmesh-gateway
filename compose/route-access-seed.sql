@@ -181,6 +181,7 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- (GET-only, fe tier only) so the coarse layer and this table agree.
   ('hugmesh-fe-gateway',   '/index.html',           'PUBLIC',        true),
   ('hugmesh-fe-gateway',   '/favicon.ico',          'PUBLIC',        true),
+  ('hugmesh-fe-gateway',   '/apple-touch-icon.png', 'PUBLIC',        true),
   ('hugmesh-fe-gateway',   '/importmap.json',       'PUBLIC',        true),
   ('hugmesh-fe-gateway',   '/remoteEntry.json',     'PUBLIC',        true),
   ('hugmesh-fe-gateway',   '/*.js',                 'PUBLIC',        true),

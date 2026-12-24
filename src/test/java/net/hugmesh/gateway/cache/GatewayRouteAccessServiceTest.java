@@ -1025,7 +1025,7 @@ class GatewayRouteAccessServiceTest {
         var seed = CanonicalSeed.forGateway("hugmesh-fe-gateway");
         var s = new GatewayRouteAccessService(null, null, "hugmesh-fe-gateway", true, false, null);
         s.primeForTest(seed);
-        for (String path : List.of("/", "/index.html", "/favicon.ico",
+        for (String path : List.of("/", "/index.html", "/favicon.ico", "/apple-touch-icon.png",
                 "/importmap.json", "/remoteEntry.json",
                 "/main-PCXO4T2D.js", "/styles-76A67VRN.css", "/assets/logo.svg")) {
             assertThat(s.decide(path, "default", List.of(), List.of()))
@@ -1533,8 +1533,8 @@ class GatewayRouteAccessServiceTest {
         var s = new GatewayRouteAccessService(null, null, "hugmesh-fe-gateway", true, false, null);
         s.primeForTest(rules);
 
-        for (String path : List.of("/index.html", "/favicon.ico", "/importmap.json",
-                "/remoteEntry.json", "/main.abc123.js", "/styles.abc123.css",
+        for (String path : List.of("/index.html", "/favicon.ico", "/apple-touch-icon.png",
+                "/importmap.json", "/remoteEntry.json", "/main.abc123.js", "/styles.abc123.css",
                 "/assets/logo.png", "/api/federation/vanity", "/api/federation/vanity/acme",
                 "/api/federation/capabilities", "/bff/public/announcements/login",
                 "/bff/public/appeal-contact")) {
