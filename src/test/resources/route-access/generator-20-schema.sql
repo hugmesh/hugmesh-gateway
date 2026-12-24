@@ -1222,24 +1222,6 @@ INSERT INTO gateway_route_access (gateway, url_pattern, role, allow) VALUES
   -- any sub-path or trailing-slash spelling.
   ('hugmesh-fe-gateway',  '/bff/tube/admin/access/**',          'ROLE_ADMIN',   true),  -- tube use-access overlay (grant/timeout/ban/revoke)
   ('hugmesh-fe-gateway',  '/bff/tube/admin/storage-budget/**',  'ROLE_ADMIN',   true),  -- tube per-user storage budget
-  -- Home and building management (/bff/home/** -> hugmesh-home-bff-api, /building/** -> its UI).
-  -- The same floors as the BFF's own SecurityConfig, one layer earlier. Every home role may read
-  -- its own access (/bff/home/me); a camera-only account gets that and camera feeds, nothing else.
-  -- WHICH rooms a person may use is not decided here: the BFF reads their Casdoor groups.
-  -- Admins pass through the gateway's admin bypass, so ROLE_ADMIN is not paired.
-  ('hugmesh-fe-gateway',  '/bff/home/**',          'ROLE_HOME',         true),  -- home BFF (home-access floor)
-  ('hugmesh-fe-gateway',  '/bff/home/**',          'ROLE_HOME_MANAGER', true),
-  ('hugmesh-fe-gateway',  '/bff/home/**',          'ROLE_HOME_KIOSK',   true),
-  ('hugmesh-fe-gateway',  '/bff/home/me',          'ROLE_HOME',         true),  -- a person's own access
-  ('hugmesh-fe-gateway',  '/bff/home/me',          'ROLE_HOME_MANAGER', true),
-  ('hugmesh-fe-gateway',  '/bff/home/me',          'ROLE_HOME_KIOSK',   true),
-  ('hugmesh-fe-gateway',  '/bff/home/me',          'ROLE_HOME_CAMERA',  true),
-  ('hugmesh-fe-gateway',  '/bff/home/camera/**',   'ROLE_HOME_CAMERA',  true),  -- camera feeds
-  ('hugmesh-fe-gateway',  '/bff/home/manager/**',  'ROLE_HOME_MANAGER', true),  -- who can use each room
-  ('hugmesh-fe-gateway',  '/bff/home/admin/**',    'ROLE_ADMIN',        true),
-  ('hugmesh-fe-gateway',  '/building/**',          'ROLE_HOME',         true),  -- home UI
-  ('hugmesh-fe-gateway',  '/building/**',          'ROLE_HOME_MANAGER', true),
-  ('hugmesh-fe-gateway',  '/building/**',          'ROLE_HOME_KIOSK',   true),
   -- ── Wiki / Owncast / Tube UI MOUNT rows (pre-existing gap, filled here) ─────
   -- The wiki-ui/owncast-ui/tube-ui repos' own Dockerfiles document the intended
   -- gateway gate ("Serves on :8080 to MATCH the federation-api <slug> module
