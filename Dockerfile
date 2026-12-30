@@ -11,7 +11,9 @@
 # edit both FROM lines. DockerfileBaseImageDigestGuardTest fails the build on a FROM that
 # names an image without a digest.
 
-FROM eclipse-temurin:25-jdk@sha256:63f965b560b905c9633218330ac3516304b526a74fdc323a504b05c06e712c30 AS build
+# The build stage runs on the builder's own processor: what it makes (a jar or static
+# files) is the same for every architecture. Only the final stage is per platform.
+FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk@sha256:63f965b560b905c9633218330ac3516304b526a74fdc323a504b05c06e712c30 AS build
 WORKDIR /work
 COPY mvnw mvnw.cmd ./
 COPY .mvn .mvn
