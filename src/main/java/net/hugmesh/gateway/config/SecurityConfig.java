@@ -624,6 +624,16 @@ public class SecurityConfig {
             "/.well-known/**",
     };
 
+    /**
+     * Matrix sign-up. The homeserver itself accepts anyone, because the mesh makes its members' chat accounts there
+     * directly (not through a gateway). So a request that comes in here must be signed in to the mesh; the
+     * route-access rows then say which roles may use it. Matched BEFORE {@link #HOMESERVER_PASSTHROUGH_PATHS}.
+     */
+    private static final String[] MATRIX_SIGNUP_PATHS = {
+            "/_matrix/client/register/**",
+            "/_matrix/client/*/register/**",
+    };
+
     /** Infrastructure / observability paths — GAME-MASTER / ADMIN / SUPERADMIN
      *  (coarse role gate; domain-scoping of admin's infra reach is enforced by
      *  {@link net.hugmesh.gateway.filter.GatewayRouteAccessFilter}). */
@@ -676,6 +686,8 @@ public class SecurityConfig {
                         // and keeps its Bearer 401. See FE_SHELL_PUBLIC_PAGES.
                         ex.matchers(feShellPageNavigation()).permitAll();
                     }
+                    // Not part of that passthrough: without this, any stranger could make a chat account.
+                    ex.pathMatchers(MATRIX_SIGNUP_PATHS).authenticated();
                     // Homeserver-token traffic carries an opaque Matrix/Mastodon
                     // bearer, not a Casdoor JWT — permit it at the resource-server
                     // layer so it isn't 401'd before the HomeserverTokenRevocation
