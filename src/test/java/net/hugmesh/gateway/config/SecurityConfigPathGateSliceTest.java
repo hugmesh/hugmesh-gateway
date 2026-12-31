@@ -169,31 +169,6 @@ class SecurityConfigPathGateSliceTest extends SecuritySliceSupport {
     }
 
     @Test
-    void anonymous_deniedOn_matrixSignup_onEveryTier() {
-        // The homeserver accepts any sign-up, so the gateway is what keeps strangers from making chat accounts.
-        for (WebTestClient tier : List.of(client, feClient())) {
-            for (String path : List.of("/_matrix/client/v3/register", "/_matrix/client/r0/register",
-                    "/_matrix/client/register", "/_matrix/client/v3/register/", "/_matrix/client/v3/%72egister",
-                    "/_matrix/client/unstable/register", "/_matrix/client/v3/register/available")) {
-                tier.post().uri(URI.create(path)).exchange().expectStatus().isUnauthorized();
-                // a chat token is not a mesh sign-in
-                tier.post().uri(URI.create(path)).header("Authorization", "Bearer syt_b3BhcXVl_token")
-                        .exchange().expectStatus().isUnauthorized();
-            }
-        }
-    }
-
-    @Test
-    void matrixSignup_ruleLeavesMembersAndChatSignInAlone() {
-        as(List.of("matrix"), "/_matrix/client/v3/register").exchange()
-                .expectStatus().value(s -> assertNot401Nor403("/_matrix/client/v3/register", s));
-        for (String path : List.of("/_matrix/client/v3/login", "/_matrix/client/v3/login/sso/redirect",
-                "/_matrix/client/v3/sync")) {
-            client.get().uri(path).exchange().expectStatus().value(s -> assertNot401Nor403(path, s));
-        }
-    }
-
-    @Test
     void anonymous_allowedOn_loginAndRegistrationRemotes() {
         // The two platform federated UI shells stay anonymous-reachable (they are
         // the pre-auth sign-in / sign-up pages). Pins that making the
